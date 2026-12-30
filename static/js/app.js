@@ -88,55 +88,55 @@
             // 切换功能区
             $('#mode-select').on('change', function() {
                 if ($(this).val() === 'search') {
-                    $('#search-area').show();
-                    $('#parse-area').hide();
-                    $('#playlist-area').hide();
-                    $('#album-area').hide();
-                    $('#download-area').hide();
+                    $('#search-area').removeClass('is-hidden');
+                    $('#parse-area').addClass('is-hidden');
+                    $('#playlist-area').addClass('is-hidden');
+                    $('#album-area').addClass('is-hidden');
+                    $('#download-area').addClass('is-hidden');
                     $('#song-info').addClass('d-none');
                     $('#playlist-result').addClass('d-none');
                     $('#album-result').addClass('d-none');
                 } else if ($(this).val() === 'parse') {
-                    $('#search-area').hide();
-                    $('#parse-area').show();
-                    $('#playlist-area').hide();
-                    $('#album-area').hide();
-                    $('#download-area').hide();
+                    $('#search-area').addClass('is-hidden');
+                    $('#parse-area').removeClass('is-hidden');
+                    $('#playlist-area').addClass('is-hidden');
+                    $('#album-area').addClass('is-hidden');
+                    $('#download-area').addClass('is-hidden');
                     $('#search-result').addClass('d-none');
                     $('#playlist-result').addClass('d-none');
                     $('#album-result').addClass('d-none');
                 } else if ($(this).val() === 'playlist') {
-                    $('#search-area').hide();
-                    $('#parse-area').hide();
-                    $('#playlist-area').show();
-                    $('#album-area').hide();
-                    $('#download-area').hide();
+                    $('#search-area').addClass('is-hidden');
+                    $('#parse-area').addClass('is-hidden');
+                    $('#playlist-area').removeClass('is-hidden');
+                    $('#album-area').addClass('is-hidden');
+                    $('#download-area').addClass('is-hidden');
                     $('#search-result').addClass('d-none');
                     $('#song-info').addClass('d-none');
                     $('#album-result').addClass('d-none');
                 } else if ($(this).val() === 'album') {
-                    $('#search-area').hide();
-                    $('#parse-area').hide();
-                    $('#playlist-area').hide();
-                    $('#album-area').show();
-                    $('#download-area').hide();
+                    $('#search-area').addClass('is-hidden');
+                    $('#parse-area').addClass('is-hidden');
+                    $('#playlist-area').addClass('is-hidden');
+                    $('#album-area').removeClass('is-hidden');
+                    $('#download-area').addClass('is-hidden');
                     $('#search-result').addClass('d-none');
                     $('#song-info').addClass('d-none');
                     $('#playlist-result').addClass('d-none');
                     $('#album-result').addClass('d-none');
                 } else if ($(this).val() === 'download') {
-                    $('#search-area').hide();
-                    $('#parse-area').hide();
-                    $('#playlist-area').hide();
-                    $('#album-area').hide();
-                    $('#download-area').show();
+                    $('#search-area').addClass('is-hidden');
+                    $('#parse-area').addClass('is-hidden');
+                    $('#playlist-area').addClass('is-hidden');
+                    $('#album-area').addClass('is-hidden');
+                    $('#download-area').removeClass('is-hidden');
                     $('#search-result').addClass('d-none');
                     $('#song-info').addClass('d-none');
                     $('#playlist-result').addClass('d-none');
                     $('#album-result').addClass('d-none');
                 } else {
-                    $('#album-area').hide();
-                    $('#download-area').hide();
+                    $('#album-area').addClass('is-hidden');
+                    $('#download-area').addClass('is-hidden');
                     $('#album-result').addClass('d-none');
                 }
             });
@@ -160,7 +160,7 @@
                             data.data.forEach(function(song) {
                                 const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
                                     <div>
-                                        <img src="${song.picUrl}" alt="cover" style="width:40px;height:40px;object-fit:cover;border-radius:4px;margin-right:10px;">
+                                        <img src="${song.picUrl}" alt="cover" class="search-cover">
                                         <strong class='song-title'>${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                     </div>
                                     <div>
@@ -261,7 +261,7 @@
                         pl.tracks.forEach(function(song, idx) {
                             const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
                                 <div>
-                                    <img src="${song.picUrl}" alt="cover" style="width:32px;height:32px;object-fit:cover;border-radius:4px;margin-right:8px;">
+                                    <img src="${song.picUrl}" alt="cover" class="track-cover">
                                     <strong class="playlist-title">${idx+1}. ${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                 </div>
                                 <div>
@@ -301,7 +301,7 @@
                         al.songs.forEach(function(song, idx) {
                             const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
                                 <div>
-                                    <img src="${song.picUrl}" alt="cover" style="width:32px;height:32px;object-fit:cover;border-radius:4px;margin-right:8px;">
+                                    <img src="${song.picUrl}" alt="cover" class="track-cover">
                                     <strong class="playlist-title">${idx+1}. ${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                 </div>
                                 <div>
@@ -383,7 +383,7 @@
                 const frame = document.createElement('iframe');
                 frame.id = 'download-frame';
                 frame.name = 'download-frame';
-                frame.style.display = 'none';
+                frame.className = 'download-hidden';
                 document.body.appendChild(frame);
 
                 const form = document.createElement('form');
@@ -391,7 +391,7 @@
                 form.method = 'POST';
                 form.action = '/Download';
                 form.target = 'download-frame';
-                form.style.display = 'none';
+                form.className = 'download-hidden';
                 const fields = {
                     id: musicId,
                     quality: quality,
@@ -451,8 +451,7 @@
 
             function triggerBrowserFileDownload(filename, token) {
                 const frame = document.createElement('iframe');
-                frame.className = 'file-download-frame';
-                frame.style.display = 'none';
+                frame.className = 'file-download-frame download-hidden';
                 if (token) {
                     frame.src = '/download/file?token=' + encodeURIComponent(token);
                 } else {
