@@ -11,4 +11,4 @@ __pycache__
 cookie.txt
 
 
-music_api.log
+*.log
