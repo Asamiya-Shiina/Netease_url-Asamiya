@@ -33,6 +33,7 @@ try:
     )
     from src.downloader.music_downloader import MusicDownloader, DownloadException, AudioFormat
     from src.auth.qr_login import QRLoginClient
+    from src.config import DOWNLOADS_DIR, LOG_FILE
 except ImportError as e:
     print(f"导入模块失败: {e}")
     print("请确保所有依赖模块存在且可用")
@@ -58,7 +59,8 @@ class APIConfig:
     host: str = '0.0.0.0'
     port: int = 5000
     debug: bool = False
-    downloads_dir: str = 'downloads'
+    downloads_dir: str = str(DOWNLOADS_DIR)
+    log_file: str = str(LOG_FILE)
     max_file_size: int = 500 * 1024 * 1024  # 500MB
     request_timeout: int = 30
     log_level: str = 'INFO'
@@ -98,13 +100,14 @@ class MusicAPIService:
     
     def __init__(self, config: APIConfig):
         self.config = config
+
+        # 先创建下载目录（同时确保数据目录存在），再初始化日志文件
+        self.downloads_path = Path(config.downloads_dir)
+        self.downloads_path.mkdir(parents=True, exist_ok=True)
+
         self.logger = self._setup_logger()
         self.netease_api = NeteaseAPI()
-        self.downloader = MusicDownloader()
-
-        # 创建下载目录
-        self.downloads_path = Path(config.downloads_dir)
-        self.downloads_path.mkdir(exist_ok=True)
+        self.downloader = MusicDownloader(download_dir=str(self.downloads_path))
 
         self.logger.info(f"音乐API服务初始化完成，下载目录: {self.downloads_path.absolute()}")
     
@@ -124,7 +127,9 @@ class MusicAPIService:
             
             # 文件处理器
             try:
-                file_handler = logging.FileHandler('music_api.log', encoding='utf-8')
+                log_path = Path(self.config.log_file)
+                log_path.parent.mkdir(parents=True, exist_ok=True)
+                file_handler = logging.FileHandler(str(log_path), encoding='utf-8')
                 file_formatter = logging.Formatter(
                     '%(asctime)s - %(name)s - %(levelname)s - %(funcName)s:%(lineno)d - %(message)s'
                 )

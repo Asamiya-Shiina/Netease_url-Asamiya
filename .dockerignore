@@ -1,0 +1,17 @@
+.git
+.gitignore
+.env
+cookie.txt
+cookie.*.txt
+downloads/
+data/
+*.log
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.venv/
+venv/
+.idea/
+.vscode/
+README.md

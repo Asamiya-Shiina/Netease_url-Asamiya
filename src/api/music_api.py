@@ -22,6 +22,8 @@ import requests
 from cryptography.hazmat.primitives import padding
 from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
 
+from src.config import COOKIE_FILE
+
 
 class QualityLevel(Enum):
     """音质等级枚举"""
@@ -665,7 +667,7 @@ def qr_login() -> Optional[str]:
 
 # ============ Cookie 工具 ============
 
-DEFAULT_COOKIE_FILE = "cookie.txt"
+DEFAULT_COOKIE_FILE = str(COOKIE_FILE)
 
 
 def load_cookies(path: str = DEFAULT_COOKIE_FILE) -> Dict[str, str]:

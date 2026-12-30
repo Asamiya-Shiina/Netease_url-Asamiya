@@ -18,7 +18,7 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 try:
-    from src.api.music_api import QRLoginManager, APIException, load_cookies
+    from src.api.music_api import QRLoginManager, APIException, load_cookies, DEFAULT_COOKIE_FILE
 except ImportError as e:
     print(f"导入模块失败: {e}")
     print("请确保 src/api/music_api.py 文件存在且可用")
@@ -32,7 +32,7 @@ IMPORTANT_COOKIE_KEYS = ("MUSIC_U", "__csrf", "NMTID")
 class QRLoginClient:
     """二维码登录客户端"""
 
-    def __init__(self, cookie_file: str = "cookie.txt"):
+    def __init__(self, cookie_file: str = DEFAULT_COOKIE_FILE):
         """
         Args:
             cookie_file: Cookie 保存文件路径
@@ -64,6 +64,7 @@ class QRLoginClient:
             self.logger.error("Cookie 内容不能为空")
             return False
         try:
+            self.cookie_file.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp_name = tempfile.mkstemp(
                 dir=str(self.cookie_file.parent),
                 prefix=self.cookie_file.name + ".",

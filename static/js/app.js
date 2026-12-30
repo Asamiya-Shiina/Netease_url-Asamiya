@@ -554,7 +554,7 @@
                     return;
                 }
                 
-                // 服务器模式：只保存到 downloads 目录，不在浏览器二次下载
+                // 服务器模式：只保存到 data/downloads 目录，不在浏览器二次下载
                 $.ajax({
                     url: '/Download',
                     method: 'POST',
@@ -563,7 +563,7 @@
                     success: function(data) {
                         if (data && data.status === 200 && data.data) {
                             const filename = data.data.filename || '';
-                            let msg = '✅ 音乐已保存到服务器 downloads 目录：\n' + filename;
+                            let msg = '✅ 音乐已保存到服务器 data/downloads 目录：\n' + filename;
                             const sidecars = data.data.sidecars || {};
                             const warnings = [];
                             if (sidecars.lyrics) {

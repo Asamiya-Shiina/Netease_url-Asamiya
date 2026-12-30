@@ -32,6 +32,7 @@ import aiohttp
 import requests
 
 from src.api.music_api import APIException, NeteaseAPI, load_cookies
+from src.config import DOWNLOADS_DIR
 
 
 # ============ 类型定义 ============
@@ -197,13 +198,13 @@ class MusicDownloader:
     """网易云音乐下载器
 
     用法:
-        downloader = MusicDownloader(download_dir="downloads")
+        downloader = MusicDownloader()
         result = downloader.download_music_file(music_id, quality="lossless")
     """
 
     def __init__(
         self,
-        download_dir: str = "downloads",
+        download_dir: str = str(DOWNLOADS_DIR),
         max_concurrent: int = 3,
         ffmpeg_path: Optional[str] = None,
     ):
@@ -214,7 +215,7 @@ class MusicDownloader:
             ffmpeg_path: ffmpeg 可执行文件路径，为 None 时启动时检测一次
         """
         self.download_dir = Path(download_dir)
-        self.download_dir.mkdir(exist_ok=True)
+        self.download_dir.mkdir(parents=True, exist_ok=True)
         self.max_concurrent = max_concurrent
 
         self.api = NeteaseAPI()

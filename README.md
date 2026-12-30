@@ -18,11 +18,11 @@
 - **歌曲搜索**：按关键词搜索歌曲，结果可直接用于解析或下载。
 - **单曲解析**：输入歌曲 ID 或网易云音乐链接，选择音质后查看歌曲信息、歌词（含翻译展示）、封面大图，并使用页面内置 APlayer 播放。
 - **歌单解析 / 专辑解析**：解析歌单或专辑并展示曲目列表。列表中的“解析”和“下载”按钮只会切换到对应功能区并填入歌曲 ID，需再点击功能区的“解析”或“下载音乐”按钮才会发起请求。
-- **音乐下载**：支持 9 种音质参数，下载结果可只保存在服务器 `downloads/` 目录，或由浏览器下载到本地。
+- **音乐下载**：支持 9 种音质参数，下载结果可只保存在服务器 `data/downloads/` 目录，或由浏览器下载到本地。
 - **设置面板**：
-  - 下载位置：服务器（`downloads/`）或本地（浏览器下载），选择会保存在浏览器 `localStorage`。
+  - 下载位置：服务器（`data/downloads/`）或本地（浏览器下载），选择会保存在浏览器 `localStorage`。
   - 外挂歌词和封面：开启后额外生成与音频同名的 `.lrc` 歌词和封面图；本地模式下会分别触发音频、歌词、封面三个文件的浏览器下载。
-  - 账号登录：扫码登录网易云音乐，登录成功后自动更新 `cookie.txt`。
+  - 账号登录：扫码登录网易云音乐，登录成功后自动更新 `data/cookie.txt`。
 - **元数据写入与缓存**：
   - 下载完成后，如果系统可用，会使用 `ffmpeg` 写入音频元数据并尽可能写入内嵌封面；MP3 另通过 `mutagen` 写入标准 ID3v2 `USLT` 歌词帧。未检测到 `ffmpeg` 时跳过元数据写入，不影响下载。
   - 已存在同一音质文件时直接复用缓存，不重复下载；文件名包含 `[音质]` 标签以避免不同音质串用缓存。
@@ -38,7 +38,7 @@
 
 - Python 3（使用 `requirements.txt` 中锁定的依赖版本安装）。
 - `ffmpeg`（可选）：用于下载后写入音频元数据和内嵌封面；未安装时下载仍可完成，但会跳过元数据写入。
-- 网易云音乐账号 Cookie（可选）：`cookie.txt` 为空或失效时基础功能仍可使用，但部分接口（VIP 音质等）将不可用。
+- 网易云音乐账号 Cookie（可选）：`data/cookie.txt` 为空或失效时基础功能仍可使用，但部分接口（VIP 音质等）将不可用。
 
 ### 安装依赖与启动
 
@@ -54,9 +54,29 @@ pip install -r requirements.txt
 python main.py
 ```
 
-启动后默认监听 `0.0.0.0:5000`，在浏览器访问 `http://127.0.0.1:5000`。首次启动会自动创建 `downloads/` 目录，日志输出到控制台和项目根目录的 `music_api.log`。
+启动后默认监听 `0.0.0.0:5000`，在浏览器访问 `http://127.0.0.1:5000`。首次启动会自动创建 `data/` 和 `data/downloads/` 目录；服务默认从 `data/cookie.txt` 读取 Cookie，下载文件保存到 `data/downloads/`，日志写入 `data/music_api.log`（数据目录可通过 `DATA_DIR` 环境变量覆盖）。
 
 如需修改监听地址、端口或调试模式，请调整 `main.py` 中 `APIConfig` 的 `host`、`port`、`debug` 字段（当前版本未通过环境变量读取这些配置）。
+
+### 使用 Docker Compose 运行
+
+```bash
+mkdir -p data/downloads
+docker compose up -d --build
+```
+
+- 镜像内设置 `DATA_DIR=/data`，容器工作目录为 `/data`，Compose 将项目下的 `./data` 挂载到 `/data`：
+  - 下载文件：`./data/downloads/`
+  - Cookie 文件：`./data/cookie.txt`
+  - 日志：`./data/music_api.log`
+- 镜像构建不会包含 `data/`、`cookie.txt`、`cookie.*.txt`、`downloads/`、`.env` 或日志文件；首次启动后可在网页扫码登录生成 `./data/cookie.txt`，也可手动放入自己的 Cookie 文件。
+- 容器默认以 UID/GID 1000 运行；如宿主机 `./data` 所有者不是 1000，请调整目录权限或修改 `Dockerfile` 中的用户 UID/GID。
+- 如主机 `5000` 端口被占用，可调整 `docker-compose.yml` 的端口映射（例如 `5001:5000`）。
+- 停止服务：
+
+```bash
+docker compose down
+```
 
 ### 配置 Cookie
 
@@ -65,17 +85,17 @@ python main.py
 1. 打开首页，点击右上角“⚙ 设置”；
 2. 在“账号登录”中点击“扫码登录”；
 3. 使用网易云音乐 App 扫码并在手机上确认登录；
-4. 登录成功后 Cookie 会自动保存到项目根目录的 `cookie.txt`。如果已有旧 Cookie，会先备份为 `cookie.backup.<时间戳>.txt`。
+4. 登录成功后 Cookie 会自动保存到 `data/cookie.txt`。如果已有旧 Cookie，会先备份为 `data/cookie.backup.<时间戳>.txt`。
 
-方式二：手动填写 `cookie.txt`
+方式二：手动填写 `data/cookie.txt`
 
-在项目根目录创建 `cookie.txt`，写入浏览器登录后的 Cookie 字符串，例如：
+在项目根目录的 `data/` 下创建 `cookie.txt`（默认 `data/cookie.txt`），写入浏览器登录后的 Cookie 字符串，例如：
 
 ```text
 MUSIC_U=...; __csrf=...; os=pc; appver=8.9.70;
 ```
 
-支持 `;` 或换行分隔的 `key=value` 形式。`cookie.txt` 与 `cookie.*.txt` 已加入 `.gitignore`，请勿提交或分享。
+支持 `;` 或换行分隔的 `key=value` 形式。`data/` 目录内容（包括 `cookie.txt`、`cookie.*.txt`、`downloads/` 和日志）已被 `.gitignore` 排除，请勿提交或分享 Cookie。
 
 > 高音质/VIP 音质的解析结果取决于账号权限、歌曲版权及接口返回；没有有效 Cookie 时，部分音质或接口不可用。
 
@@ -100,7 +120,7 @@ MUSIC_U=...; __csrf=...; os=pc; appver=8.9.70;
 
 ### 下载位置说明
 
-- **服务器（`downloads/`）**：请求 `/Download` 并以 JSON 返回结果，只把音频（以及开启的外挂歌词/封面）保存在服务器 `downloads/` 目录，浏览器不再二次下载；页面会提示保存的文件名。
+- **服务器（`data/downloads/`）**：请求 `/Download` 并以 JSON 返回结果，只把音频（以及开启的外挂歌词/封面）保存在服务器 `data/downloads/` 目录，浏览器不再二次下载；页面会提示保存的文件名。
 - **本地（浏览器下载）**：先通过 JSON 请求让服务端准备文件，再触发浏览器下载 `/download/file`：
   - 本次新生成的文件使用一次性 token，下载完成后服务端删除该文件；
   - 命中已有缓存的文件不登记 token，浏览器按文件名下载，服务端不删除缓存；
@@ -144,7 +164,7 @@ MUSIC_U=...; __csrf=...; os=pc; appver=8.9.70;
 | GET/POST | `/playlist`、`/Playlist` | 获取歌单详情 | `id` |
 | GET/POST | `/album`、`/Album` | 获取专辑详情 | `id` |
 | GET/POST | `/download`、`/Download` | 下载音乐 | `id`；`quality`；`format`；`keep`；`sidecar`；`local` |
-| GET/POST | `/download/file` | 下载 `downloads/` 中已有文件或一次性 token 文件 | `token` 或 `name` |
+| GET/POST | `/download/file` | 下载 `data/downloads/`（默认下载目录）中已有文件或一次性 token 文件 | `token` 或 `name` |
 | POST | `/qr/generate` | 生成登录二维码 | 无 |
 | GET | `/qr/status` | 查询扫码登录状态 | `key` |
 | GET | `/api/info` | 服务与接口信息 | 无 |
@@ -258,12 +278,12 @@ curl -X POST http://127.0.0.1:5000/Download -H "Content-Type: application/json" 
 
 ### 7. `/download/file`
 
-下载 `downloads/` 目录下的文件，仅允许该目录下的普通文件，不接受路径分隔符。
+下载 `data/downloads/` 目录下的文件，仅允许该目录下的普通文件，不接受路径分隔符。
 
 | 参数 | 必填 | 说明 |
 | --- | --- | --- |
 | `token` | 二选一 | 一次性下载令牌。成功领取后文件在响应完成后删除；令牌无效、已过期或文件不存在时返回 `404` |
-| `name` | 二选一 | `downloads/` 下已有文件名。仅当 `token` 未提供时生效；下载后不删除文件 |
+| `name` | 二选一 | `data/downloads/` 下已有文件名。仅当 `token` 未提供时生效；下载后不删除文件 |
 
 返回文件附件流，并按扩展名设置常见 MIME 类型（音频、`.lrc`、图片等）。
 
@@ -290,10 +310,10 @@ curl -OJ "http://127.0.0.1:5000/download/file?name=<已存在的文件名>"
 | --- | --- | --- |
 | `waiting` | 801 | 等待扫码 |
 | `scanned` | 802 | 已扫码，等待手机确认 |
-| `success` | 803 | 登录成功，Cookie 已写入 `cookie.txt` |
+| `success` | 803 | 登录成功，Cookie 已写入 `data/cookie.txt` |
 | `expired` | 800 | 二维码已过期 |
 
-登录成功时服务端会保存包含 `MUSIC_U`、`__csrf`（若返回）、`os=pc`、`appver=8.9.70` 的 Cookie 字符串，并备份已有 `cookie.txt`。
+登录成功时服务端会保存包含 `MUSIC_U`、`__csrf`（若返回）、`os=pc`、`appver=8.9.70` 的 Cookie 字符串，并备份已有 `data/cookie.txt`。
 
 ### 10. `/api/info`
 
@@ -324,16 +344,18 @@ curl -OJ "http://127.0.0.1:5000/download/file?name=<已存在的文件名>"
 ## 配置与运行说明
 
 - **监听地址**：默认 `0.0.0.0:5000`（`main.py` 中 `APIConfig` 的默认值），`debug=False`。
-- **下载目录**：运行目录下的 `downloads/`（启动时自动创建，已加入 `.gitignore`）。
-- **日志**：输出到控制台及项目根目录 `music_api.log`（已被 `.gitignore` 忽略）。
-- **Cookie 文件**：项目根目录 `cookie.txt`；扫码登录保存前会备份旧文件为 `cookie.backup.<时间戳>.txt`。`cookie.txt` 和 `cookie.*.txt` 均被 `.gitignore` 忽略。
-- **临时文件环境变量**：
+- **数据目录**：默认项目根目录下的 `data/`（与启动时工作目录无关），可通过 `DATA_DIR` 环境变量覆盖；Docker 镜像内设置为 `/data`，对应 Compose 挂载的 `./data:/data`。
+- **下载目录**：默认 `data/downloads/`（启动时自动创建；Docker 中为 `/data/downloads/`）。
+- **日志**：输出到控制台及 `data/music_api.log`（Docker 中为 `/data/music_api.log`）。
+- **Cookie 文件**：默认 `data/cookie.txt`；扫码登录保存前会备份旧文件为 `data/cookie.backup.<时间戳>.txt`。`data/` 内容默认被 `.gitignore` 排除（保留 `data/.gitkeep`）。
+- **环境变量**：
+  - `DATA_DIR`：数据根目录；默认项目根目录下的 `data/`，Docker 镜像中为 `/data`。
   - `LOCAL_DOWNLOAD_TTL`：本地下载一次性 token 及新生成临时文件的有效期（秒），默认 `300`。
   - `LOCAL_DOWNLOAD_CLEANUP_INTERVAL`：后台清理线程的运行间隔（秒），默认 `30`，最小为 `1`。
-- 当前版本不读取 `.env` 文件；上述两个环境变量直接通过进程环境设置，例如：
+- 当前版本不读取 `.env` 文件；上述环境变量直接通过进程环境设置，例如：
 
 ```bash
-LOCAL_DOWNLOAD_TTL=600 LOCAL_DOWNLOAD_CLEANUP_INTERVAL=60 python main.py
+DATA_DIR=/srv/netease-data LOCAL_DOWNLOAD_TTL=600 LOCAL_DOWNLOAD_CLEANUP_INTERVAL=60 python main.py
 ```
 
 ---
@@ -345,7 +367,12 @@ LOCAL_DOWNLOAD_TTL=600 LOCAL_DOWNLOAD_CLEANUP_INTERVAL=60 python main.py
 ├── main.py                           # Flask 入口、路由、本地下载 token 与清理
 ├── requirements.txt                  # Python 依赖
 ├── LICENSE                           # MIT License
+├── Dockerfile                        # Docker 镜像构建文件
+├── docker-compose.yml                # Docker Compose 配置（挂载 ./data:/data）
+├── .dockerignore                     # 构建上下文忽略列表（排除 Cookie、下载、日志等）
 ├── .gitignore
+├── data/                             # 默认数据目录（downloads、cookie.txt、music_api.log；内容不入库）
+│   └── .gitkeep
 ├── templates/
 │   └── index.html                    # 页面模板
 ├── static/
@@ -353,6 +380,7 @@ LOCAL_DOWNLOAD_TTL=600 LOCAL_DOWNLOAD_CLEANUP_INTERVAL=60 python main.py
 │   ├── js/                           # jquery.min.js、APlayer.min.js、bootstrap.bundle.min.js、app.js
 │   └── img/backgroud.jpeg            # 页面背景图
 └── src/
+    ├── config.py                     # 数据目录与默认文件路径（支持 DATA_DIR 覆盖）
     ├── api/music_api.py              # 网易云 API 封装（搜索、歌曲、歌词、歌单、专辑、扫码）
     ├── auth/qr_login.py              # 二维码登录、cookie.txt 读写与备份
     └── downloader/music_downloader.py # 下载、缓存、元数据写入、外挂歌词/封面
@@ -363,9 +391,9 @@ LOCAL_DOWNLOAD_TTL=600 LOCAL_DOWNLOAD_CLEANUP_INTERVAL=60 python main.py
 ## 注意事项
 
 - 请遵守相关法律法规及网易云音乐服务条款，仅将本项目用于个人学习与合法用途，不要将下载内容用于商业传播。
-- `cookie.txt`、`cookie.*.txt` 属于敏感登录凭据，请勿提交到 Git 或分享给他人。
+- `data/cookie.txt`、`data/cookie.*.txt` 属于敏感登录凭据，请勿提交到 Git 或分享给他人。
 - 高音质/VIP 音质需要有效账号 Cookie，且受歌曲版权与接口限制；Cookie 失效后请重新扫码登录。
-- 删除 `downloads/` 中对应文件可强制重新下载；同一音质已存在的文件会直接复用缓存。
+- 删除 `data/downloads/` 中对应文件可强制重新下载；同一音质已存在的文件会直接复用缓存。
 - 本地下载模式下，新生成的文件会在被浏览器领取后删除，未领取的文件在 TTL 到期后清理；已有缓存文件不会被删除。
 - 未安装 `ffmpeg` 时仍可正常下载，但不会写入音频元数据与内嵌封面；MP3 标准歌词帧写入依赖 `mutagen`（已包含在 `requirements.txt` 中）。
 

@@ -14,3 +14,5 @@ cookie.txt
 *.log
 cookie.*.txt
 downloads/
+data/*
+!data/.gitkeep
