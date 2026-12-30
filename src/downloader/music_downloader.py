@@ -84,6 +84,7 @@ class DownloadResult:
     file_size: int = 0
     error_message: str = ""
     music_info: Optional[MusicInfo] = None
+    from_cache: bool = False
 
 
 class DownloadException(Exception):
@@ -353,6 +354,7 @@ class MusicDownloader:
                     file_path=str(file_path),
                     file_size=file_path.stat().st_size,
                     music_info=music_info,
+                    from_cache=True,
                 )
 
             # 流式下载到临时文件，完成后原子替换，避免中断产生半成品被当作缓存
@@ -408,6 +410,7 @@ class MusicDownloader:
                     file_path=str(file_path),
                     file_size=file_path.stat().st_size,
                     music_info=music_info,
+                    from_cache=True,
                 )
 
             async with aiohttp.ClientSession() as session:

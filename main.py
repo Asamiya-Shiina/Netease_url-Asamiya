@@ -511,6 +511,7 @@ def download_music_api():
         music_id = data.get('id')
         quality = data.get('quality', 'lossless')
         return_format = data.get('format', 'file')  # file 或 json
+        keep_file = str(data.get('keep', 'true')).lower() not in ('false', '0', 'no', 'off')
         
         # 参数验证
         validation_error = api_service._validate_request_params({'music_id': music_id})
@@ -583,6 +584,21 @@ def download_music_api():
                 )
                 response.headers['X-Download-Message'] = 'Download completed successfully'
                 response.headers['X-Download-Filename'] = quote(filename, safe='')
+                if not keep_file and not download_result.from_cache:
+                    try:
+                        resolved = file_path.resolve()
+                        downloads_root = api_service.downloads_path.resolve()
+                        if downloads_root in resolved.parents:
+                            def _cleanup_sent_file(p=resolved):
+                                try:
+                                    p.unlink(missing_ok=True)
+                                except OSError as cleanup_err:
+                                    api_service.logger.warning(f"清理本地下载临时文件失败: {cleanup_err}")
+                            # direct_passthrough 不会走 ClosingIterator，关闭回调不会触发
+                            response.direct_passthrough = False
+                            response.call_on_close(_cleanup_sent_file)
+                    except OSError as cleanup_err:
+                        api_service.logger.warning(f"注册临时文件清理失败: {cleanup_err}")
                 return response
             except Exception as e:
                 api_service.logger.error(f"发送文件失败: {e}")

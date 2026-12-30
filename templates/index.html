@@ -88,9 +88,9 @@
 <body>
     <div class="container mt-5">
         <div class="d-flex align-items-center justify-content-between mb-4">
-            <button type="button" class="btn btn-outline-primary btn-sm invisible" aria-hidden="true" tabindex="-1">扫码登录</button>
+            <button type="button" class="btn btn-outline-secondary btn-sm invisible" aria-hidden="true" tabindex="-1">设置</button>
             <h1 class="text-center mb-0">网易云音乐工具箱</h1>
-            <button type="button" id="qr-login-btn" class="btn btn-outline-primary btn-sm">扫码登录</button>
+            <button type="button" id="settings-btn" class="btn btn-outline-secondary btn-sm">⚙ 设置</button>
         </div>
         <div class="card shadow-sm">
             <div class="card-body">
@@ -181,6 +181,7 @@
                         <div class="text-center">
                             <button type="button" id="download-btn" class="btn btn-success w-50">下载音乐</button>
                         </div>
+                        <div id="download-local-hint" class="text-center mt-2 small text-success d-none">已提交下载请求，浏览器将开始下载；若失败会弹窗提示</div>
                         <div id="download-progress" class="mt-3 d-none">
                             <div class="progress">
                                 <div class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 100%"></div>
@@ -266,6 +267,38 @@
                 </div>
                 <div class="modal-body text-center">
                     <img id="big-pic-img" src="" alt="大图" style="max-width:100%;max-height:60vh;border-radius:10px;box-shadow:0 2px 12px rgba(0,0,0,0.12);">
+                </div>
+            </div>
+        </div>
+    </div>
+    <!-- Modal for settings -->
+    <div class="modal fade" id="settingsModal" tabindex="-1" aria-labelledby="settingsModalLabel" aria-hidden="true">
+        <div class="modal-dialog modal-dialog-centered">
+            <div class="modal-content">
+                <div class="modal-header">
+                    <h5 class="modal-title" id="settingsModalLabel">设置</h5>
+                    <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+                </div>
+                <div class="modal-body">
+                    <div class="mb-4">
+                        <h6 class="mb-3">下载位置</h6>
+                        <div class="form-check mb-2">
+                            <input class="form-check-input" type="radio" name="download_target" id="download-target-server" value="server" checked>
+                            <label class="form-check-label" for="download-target-server">服务器（downloads 目录）</label>
+                            <div class="form-text">下载完成后只保存在服务器 downloads 目录，不在浏览器保存。</div>
+                        </div>
+                        <div class="form-check">
+                            <input class="form-check-input" type="radio" name="download_target" id="download-target-local" value="local">
+                            <label class="form-check-label" for="download-target-local">本地（浏览器下载）</label>
+                            <div class="form-text">由浏览器下载，服务器不保留本次新生成的文件（已有缓存文件不删除）。</div>
+                        </div>
+                    </div>
+                    <hr>
+                    <div>
+                        <h6 class="mb-2">账号登录</h6>
+                        <p class="text-muted small mb-3">扫码登录网易云音乐，登录成功后 Cookie 会自动保存，用于获取 VIP 音质。</p>
+                        <button type="button" id="settings-qr-login-btn" class="btn btn-outline-primary btn-sm">扫码登录</button>
+                    </div>
                 </div>
             </div>
         </div>
@@ -617,6 +650,113 @@
                 }, 'json');
             });
 
+            const DOWNLOAD_TARGET_KEY = 'netease_download_target';
+            let downloadTarget = 'server';
+            try {
+                if (localStorage.getItem(DOWNLOAD_TARGET_KEY) === 'local') {
+                    downloadTarget = 'local';
+                }
+            } catch (e) {}
+
+            function syncDownloadTargetUI() {
+                $('input[name="download_target"][value="' + downloadTarget + '"]').prop('checked', true);
+            }
+
+            function setDownloadTarget(target) {
+                downloadTarget = target === 'local' ? 'local' : 'server';
+                try {
+                    localStorage.setItem(DOWNLOAD_TARGET_KEY, downloadTarget);
+                } catch (e) {}
+                syncDownloadTargetUI();
+            }
+
+            function resetDownloadUI() {
+                $('#download-progress').addClass('d-none');
+                $('#download-btn').prop('disabled', false).text('下载音乐');
+            }
+
+            syncDownloadTargetUI();
+
+            $(document).on('change', 'input[name="download_target"]', function() {
+                setDownloadTarget($(this).val());
+            });
+
+            // 本地下载：用隐藏 iframe 提交表单，由浏览器直接下载文件，避免 blob 占用内存
+            function startLocalDownload(musicId, quality) {
+                const oldFrame = document.getElementById('download-frame');
+                if (oldFrame) oldFrame.remove();
+                const oldForm = document.getElementById('download-form');
+                if (oldForm) oldForm.remove();
+
+                const frame = document.createElement('iframe');
+                frame.id = 'download-frame';
+                frame.name = 'download-frame';
+                frame.style.display = 'none';
+                document.body.appendChild(frame);
+
+                const form = document.createElement('form');
+                form.id = 'download-form';
+                form.method = 'POST';
+                form.action = '/Download';
+                form.target = 'download-frame';
+                form.style.display = 'none';
+                const fields = {
+                    id: musicId,
+                    quality: quality,
+                    format: 'file',
+                    keep: 'false'
+                };
+                Object.keys(fields).forEach(function(key) {
+                    const input = document.createElement('input');
+                    input.type = 'hidden';
+                    input.name = key;
+                    input.value = fields[key];
+                    form.appendChild(input);
+                });
+                document.body.appendChild(form);
+
+                let finished = false;
+                function finish(message) {
+                    if (finished) return;
+                    finished = true;
+                    $('#download-local-hint').addClass('d-none');
+                    if (message) alert(message);
+                    resetDownloadUI();
+                    form.remove();
+                }
+
+                frame.onload = function() {
+                    let href = '';
+                    let text = '';
+                    try {
+                        href = frame.contentWindow.location.href;
+                        text = frame.contentDocument && frame.contentDocument.body
+                            ? frame.contentDocument.body.innerText.trim()
+                            : '';
+                    } catch (e) {}
+
+                    // 忽略初始 about:blank 的加载事件
+                    if (href === 'about:blank' && !text) return;
+
+                    if (text) {
+                        try {
+                            const res = JSON.parse(text);
+                            if (res && (res.success === false || res.status !== 200)) {
+                                finish('下载失败：' + ((res && res.message) || '未知错误'));
+                                return;
+                            }
+                        } catch (e) {}
+                    }
+                    finish(null);
+                };
+
+                form.submit();
+                // 成功附件响应通常不触发 iframe load，提交后立即恢复按钮并提示；
+                // 若收到 JSON 错误响应，onload 仍会弹出失败提示
+                resetDownloadUI();
+                $('#download-local-hint').removeClass('d-none');
+            }
+
             // 音乐下载功能
             $('#download-btn').on('click', function() {
                 const musicId = $('#download_id').val().trim();
@@ -634,11 +774,18 @@
                     processedId = idMatch[1];
                 }
                 
+                $('#download-local-hint').addClass('d-none');
+
                 // 显示进度条
                 $('#download-progress').removeClass('d-none');
                 $('#download-btn').prop('disabled', true).text('下载中...');
+
+                if (downloadTarget === 'local') {
+                    startLocalDownload(processedId, quality);
+                    return;
+                }
                 
-                // 只在服务端下载到 downloads 目录，不在浏览器二次下载
+                // 服务器模式：只保存到 downloads 目录，不在浏览器二次下载
                 $.ajax({
                     url: '/Download',
                     method: 'POST',
@@ -662,8 +809,7 @@
                         alert(msg);
                     },
                     complete: function() {
-                        $('#download-progress').addClass('d-none');
-                        $('#download-btn').prop('disabled', false).text('下载音乐');
+                        resetDownloadUI();
                     }
                 });
             });
@@ -771,11 +917,41 @@
                 });
             }
 
-            $('#qr-login-btn').on('click', function() {
-                const modal = new bootstrap.Modal(document.getElementById('qrLoginModal'));
-                modal.show();
+            let settingsModalInstance = null;
+            let qrLoginModalInstance = null;
+            let pendingQrLogin = false;
+
+            function getSettingsModal() {
+                if (!settingsModalInstance) {
+                    settingsModalInstance = new bootstrap.Modal(document.getElementById('settingsModal'));
+                }
+                return settingsModalInstance;
+            }
+
+            function getQrLoginModal() {
+                if (!qrLoginModalInstance) {
+                    qrLoginModalInstance = new bootstrap.Modal(document.getElementById('qrLoginModal'));
+                }
+                return qrLoginModalInstance;
+            }
+
+            $('#settings-btn').on('click', function() {
+                syncDownloadTargetUI();
+                getSettingsModal().show();
+            });
+
+            $('#settings-qr-login-btn').on('click', function() {
+                pendingQrLogin = true;
+                getSettingsModal().hide();
+            });
+
+            $('#settingsModal').on('hidden.bs.modal', function() {
+                if (!pendingQrLogin) return;
+                pendingQrLogin = false;
+                getQrLoginModal().show();
                 loadQrCode();
             });
+
             $('#qr-login-refresh').on('click', loadQrCode);
             $('#qrLoginModal').on('hidden.bs.modal', function() {
                 stopQrPolling();
