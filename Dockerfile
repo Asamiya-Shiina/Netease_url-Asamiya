@@ -1,7 +1,8 @@
-FROM python:3.12-slim
+ARG BASE_IMAGE=python:3.12-slim
+FROM ${BASE_IMAGE}
 
-ARG APT_MIRROR=http://deb.debian.org
-ARG PIP_INDEX_URL=https://pypi.org/simple
+ARG APT_MIRROR=https://mirrors.aliyun.com
+ARG PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/
 
 RUN set -eux; \
     for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list; do \

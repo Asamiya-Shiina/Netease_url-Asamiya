@@ -4,8 +4,9 @@ services:
       context: .
       dockerfile: Dockerfile
       args:
-        APT_MIRROR: "${APT_MIRROR:-http://deb.debian.org}"
-        PIP_INDEX_URL: "${PIP_INDEX_URL:-https://pypi.org/simple}"
+        BASE_IMAGE: "${BASE_IMAGE:-python:3.12-slim}"
+        APT_MIRROR: "${APT_MIRROR:-https://mirrors.aliyun.com}"
+        PIP_INDEX_URL: "${PIP_INDEX_URL:-https://mirrors.aliyun.com/pypi/simple/}"
     image: netease-url:latest
     container_name: netease-url
     ports:
