@@ -85,6 +85,24 @@
                 }
             }
 
+            const ACTION_LABELS = {
+                '#parse-btn': '解析',
+                '#playlist-btn': '解析歌单',
+                '#album-btn': '解析专辑',
+                '#download-btn': '下载音乐'
+            };
+
+            function setActionBusy(buttonSelector, progressSelector, busy, busyText) {
+                const $btn = $(buttonSelector);
+                if (busy) {
+                    $btn.prop('disabled', true).text(busyText);
+                    $(progressSelector).removeClass('d-none');
+                } else {
+                    $btn.prop('disabled', false).text(ACTION_LABELS[buttonSelector] || $btn.text());
+                    $(progressSelector).addClass('d-none');
+                }
+            }
+
             // 切换功能区
             $('#mode-select').on('change', function() {
                 if ($(this).val() === 'search') {
@@ -193,13 +211,21 @@
 
             // 单曲解析
             $('#parse-btn').on('click', function() {
+                if ($(this).prop('disabled')) return;
                 const songIds = $('#song_ids').val();
                 const level = $('#level').val();
                 if (!songIds) {
                     alert('请输入歌曲ID或URL');
                     return;
                 }
-                $.post('/Song_V1', { url: songIds, level: level, type:'json' }, function(data) {
+                setActionBusy('#parse-btn', '#parse-progress', true, '解析中...');
+                $.ajax({
+                    url: '/Song_V1',
+                    method: 'POST',
+                    data: { url: songIds, level: level, type: 'json' },
+                    dataType: 'json',
+                    timeout: 90000
+                }).done(function(data) {
                     if (data.status === 200) {
                         $('#song_name').text(data.data.name);
                         $('#artist_names').text(data.data.ar_name);
@@ -226,9 +252,13 @@
                             }]
                         });
                     } else {
-                        alert(data.data.msg);
+                        alert((data && data.data && data.data.msg) || '解析失败，请重试');
                     }
-                }, 'json');
+                }).fail(function(xhr, status) {
+                    alert(status === 'timeout' ? '解析超时，请稍后重试' : '解析失败，请检查网络后重试');
+                }).always(function() {
+                    setActionBusy('#parse-btn', '#parse-progress', false);
+                });
             });
 
             // 显示大图按钮事件
@@ -241,6 +271,7 @@
 
             // 歌单解析
             $('#playlist-btn').on('click', function() {
+                if ($(this).prop('disabled')) return;
                 let pid = $('#playlist_id').val().trim();
                 if (!pid) {
                     alert('请输入歌单ID或链接');
@@ -249,7 +280,14 @@
                 // 支持直接粘贴歌单链接
                 const idMatch = pid.match(/playlist\?id=(\d+)/);
                 if (idMatch) pid = idMatch[1];
-                $.get('/Playlist', { id: pid }, function(data) {
+                setActionBusy('#playlist-btn', '#playlist-progress', true, '解析中...');
+                $.ajax({
+                    url: '/Playlist',
+                    method: 'GET',
+                    data: { id: pid },
+                    dataType: 'json',
+                    timeout: 90000
+                }).done(function(data) {
                     if (data.status === 200) {
                         const pl = data.data.playlist;
                         $('#playlist-cover').attr('src', pl.coverImgUrl);
@@ -274,13 +312,18 @@
                         $('#playlist-result').removeClass('d-none');
                     } else {
                         $('#playlist-result').removeClass('d-none');
-                        $('#playlist-tracks').html('<li class="list-group-item">歌单解析失败：'+data.data.msg+'</li>');
+                        $('#playlist-tracks').html('<li class="list-group-item">歌单解析失败：' + ((data && data.data && data.data.msg) || '未知错误') + '</li>');
                     }
-                }, 'json');
+                }).fail(function(xhr, status) {
+                    alert(status === 'timeout' ? '解析歌单超时，请稍后重试' : '解析歌单失败，请检查网络后重试');
+                }).always(function() {
+                    setActionBusy('#playlist-btn', '#playlist-progress', false);
+                });
             });
 
             // 专辑解析
             $(document).on('click', '#album-btn', function() {
+                if ($(this).prop('disabled')) return;
                 let aid = $('#album_id').val().trim();
                 if (!aid) {
                     alert('请输入专辑ID或链接');
@@ -289,7 +332,14 @@
                 // 支持直接粘贴专辑链接
                 const idMatch = aid.match(/album\?id=(\d+)/);
                 if (idMatch) aid = idMatch[1];
-                $.get('/Album', { id: aid }, function(data) {
+                setActionBusy('#album-btn', '#album-progress', true, '解析中...');
+                $.ajax({
+                    url: '/Album',
+                    method: 'GET',
+                    data: { id: aid },
+                    dataType: 'json',
+                    timeout: 90000
+                }).done(function(data) {
                     if (data.status === 200) {
                         const al = data.data.album;
                         $('#album-cover').attr('src', al.coverImgUrl);
@@ -314,9 +364,13 @@
                         $('#album-result').removeClass('d-none');
                     } else {
                         $('#album-result').removeClass('d-none');
-                        $('#album-tracks').html('<li class="list-group-item">专辑解析失败：'+data.data.msg+'</li>');
+                        $('#album-tracks').html('<li class="list-group-item">专辑解析失败：' + ((data && data.data && data.data.msg) || '未知错误') + '</li>');
                     }
-                }, 'json');
+                }).fail(function(xhr, status) {
+                    alert(status === 'timeout' ? '解析专辑超时，请稍后重试' : '解析专辑失败，请检查网络后重试');
+                }).always(function() {
+                    setActionBusy('#album-btn', '#album-progress', false);
+                });
             });
 
             const DOWNLOAD_TARGET_KEY = 'netease_download_target';
@@ -358,8 +412,7 @@
             }
 
             function resetDownloadUI() {
-                $('#download-progress').addClass('d-none');
-                $('#download-btn').prop('disabled', false).text('下载音乐');
+                setActionBusy('#download-btn', '#download-progress', false);
             }
 
             syncDownloadTargetUI();
@@ -373,80 +426,38 @@
                 setDownloadSidecar($(this).is(':checked'));
             });
 
-            // 本地下载：用隐藏 iframe 提交表单，由浏览器直接下载文件，避免 blob 占用内存
+            // 本地下载：先请求服务端生成/获取音频，再用隐藏 iframe 触发浏览器下载
             function startLocalDownload(musicId, quality) {
-                const oldFrame = document.getElementById('download-frame');
-                if (oldFrame) oldFrame.remove();
-                const oldForm = document.getElementById('download-form');
-                if (oldForm) oldForm.remove();
-
-                const frame = document.createElement('iframe');
-                frame.id = 'download-frame';
-                frame.name = 'download-frame';
-                frame.className = 'download-hidden';
-                document.body.appendChild(frame);
-
-                const form = document.createElement('form');
-                form.id = 'download-form';
-                form.method = 'POST';
-                form.action = '/Download';
-                form.target = 'download-frame';
-                form.className = 'download-hidden';
-                const fields = {
-                    id: musicId,
-                    quality: quality,
-                    format: 'file',
-                    keep: 'false'
-                };
-                Object.keys(fields).forEach(function(key) {
-                    const input = document.createElement('input');
-                    input.type = 'hidden';
-                    input.name = key;
-                    input.value = fields[key];
-                    form.appendChild(input);
-                });
-                document.body.appendChild(form);
-
-                let finished = false;
-                function finish(message) {
-                    if (finished) return;
-                    finished = true;
-                    $('#download-local-hint').addClass('d-none');
-                    if (message) alert(message);
-                    resetDownloadUI();
-                    form.remove();
-                }
-
-                frame.onload = function() {
-                    let href = '';
-                    let text = '';
-                    try {
-                        href = frame.contentWindow.location.href;
-                        text = frame.contentDocument && frame.contentDocument.body
-                            ? frame.contentDocument.body.innerText.trim()
-                            : '';
-                    } catch (e) {}
-
-                    // 忽略初始 about:blank 的加载事件
-                    if (href === 'about:blank' && !text) return;
-
-                    if (text) {
+                $('#download-local-hint').addClass('d-none');
+                $.ajax({
+                    url: '/Download',
+                    method: 'POST',
+                    data: { id: musicId, quality: quality, format: 'json', local: '1', sidecar: '0' },
+                    dataType: 'json',
+                    success: function(data) {
+                        if (!(data && data.status === 200 && data.data && data.data.filename)) {
+                            alert('下载失败：' + ((data && data.message) || '未知错误'));
+                            return;
+                        }
+                        const info = data.data;
+                        $('.file-download-frame').remove();
+                        triggerBrowserFileDownload(info.filename, info.download_token || null);
+                        $('#download-local-hint')
+                            .text('已提交下载请求，浏览器将开始下载')
+                            .removeClass('d-none');
+                    },
+                    error: function(xhr) {
+                        let msg = '下载出错，请重试';
                         try {
-                            const res = JSON.parse(text);
-                            if (res && (res.success === false || res.status !== 200)) {
-                                finish('下载失败：' + ((res && res.message) || '未知错误'));
-                                return;
-                            }
+                            const res = JSON.parse(xhr.responseText);
+                            if (res && res.message) msg = '下载失败：' + res.message;
                         } catch (e) {}
+                        alert(msg);
+                    },
+                    complete: function() {
+                        resetDownloadUI();
                     }
-                    finish(null);
-                };
-
-                form.submit();
-                // 成功附件响应通常不触发 iframe load，提交后立即恢复按钮并提示；
-                // 若收到 JSON 错误响应，onload 仍会弹出失败提示
-                resetDownloadUI();
-                $('#download-local-hint').removeClass('d-none');
+                });
             }
 
             function triggerBrowserFileDownload(filename, token) {
@@ -513,6 +524,7 @@
 
             // 音乐下载功能
             $('#download-btn').on('click', function() {
+                if ($(this).prop('disabled')) return;
                 const musicId = $('#download_id').val().trim();
                 const quality = $('#download_quality').val();
                 
@@ -530,9 +542,8 @@
                 
                 $('#download-local-hint').addClass('d-none');
 
-                // 显示进度条
-                $('#download-progress').removeClass('d-none');
-                $('#download-btn').prop('disabled', true).text('下载中...');
+                // 显示进度条并禁用按钮，防止重复提交
+                setActionBusy('#download-btn', '#download-progress', true, '下载中...');
 
                 if (downloadTarget === 'local') {
                     if (downloadSidecar) {

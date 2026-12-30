@@ -310,13 +310,13 @@
         #show-big-pic {
             vertical-align: middle;
         }
-        #download-progress .progress {
+        .action-progress .progress {
             height: 8px;
             border-radius: 999px;
             background-color: rgba(190, 210, 232, 0.55);
             overflow: hidden;
         }
-        #download-progress .progress-bar {
+        .action-progress .progress-bar {
             width: 100%;
             background-color: #3f7fc6;
         }
