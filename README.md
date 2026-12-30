@@ -71,6 +71,12 @@ docker compose up -d --build
   - 日志：`./data/music_api.log`
 - 镜像构建不会包含 `data/`、`cookie.txt`、`cookie.*.txt`、`downloads/`、`.env` 或日志文件；首次启动后可在网页扫码登录生成 `./data/cookie.txt`，也可手动放入自己的 Cookie 文件。
 - 容器默认以 UID/GID 1000 运行；如宿主机 `./data` 所有者不是 1000，请调整目录权限或修改 `Dockerfile` 中的用户 UID/GID。
+- 如服务器访问 Debian 源或 PyPI 较慢，可在构建时指定国内镜像源（`APT_MIRROR` 填写完整源地址，例如 `https://mirrors.aliyun.com`）：
+
+```bash
+APT_MIRROR=https://mirrors.aliyun.com PIP_INDEX_URL=https://mirrors.aliyun.com/pypi/simple/ docker compose build
+```
+
 - 如主机 `5000` 端口被占用，可调整 `docker-compose.yml` 的端口映射（例如 `5001:5000`）。
 - 停止服务：
 
