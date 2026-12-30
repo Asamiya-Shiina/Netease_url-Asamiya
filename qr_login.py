@@ -13,6 +13,7 @@ import time
 import shutil
 import logging
 import datetime
+import tempfile
 from pathlib import Path
 from typing import Optional, Tuple
 
@@ -63,7 +64,21 @@ class QRLoginClient:
             self.logger.error("Cookie 内容不能为空")
             return False
         try:
-            self.cookie_file.write_text(cookie.strip() + "\n", encoding="utf-8")
+            fd, tmp_name = tempfile.mkstemp(
+                dir=str(self.cookie_file.parent),
+                prefix=self.cookie_file.name + ".",
+                suffix=".tmp",
+            )
+            try:
+                with os.fdopen(fd, "w", encoding="utf-8") as f:
+                    f.write(cookie.strip() + "\n")
+                os.replace(tmp_name, self.cookie_file)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
             return True
         except OSError as e:
             self.logger.error(f"写入 Cookie 失败: {e}")

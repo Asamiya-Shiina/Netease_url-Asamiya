@@ -570,11 +570,11 @@ class QRLoginManager:
             cookie_dict = {}
             
             if result.get('code') == 803:
-                # 登录成功，提取cookie
-                all_cookies = response.headers.get('Set-Cookie', '').split(', ')
-                for cookie_str in all_cookies:
-                    if 'MUSIC_U=' in cookie_str:
-                        cookie_dict['MUSIC_U'] = cookie_str.split('MUSIC_U=')[1].split(';')[0]
+                # 登录成功，提取cookie（多条 Set-Cookie 已由 requests 解析，避免按逗号切分误伤 Expires）
+                for name in ('MUSIC_U', '__csrf'):
+                    value = response.cookies.get(name)
+                    if value:
+                        cookie_dict[name] = value
             
             return result.get('code', -1), cookie_dict
         except (json.JSONDecodeError, KeyError) as e:

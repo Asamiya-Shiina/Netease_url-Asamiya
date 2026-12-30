@@ -8,6 +8,7 @@
 - 健康检查
 """
 
+import base64
 import logging
 import sys
 import time
@@ -16,20 +17,36 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, Any, Optional, Tuple
 from urllib.parse import quote
+import qrcode
+import qrcode.image.svg
 from flask import Flask, request, send_file, render_template, Response
 
 try:
     from music_api import (
-        NeteaseAPI, APIException, QualityLevel,
+        NeteaseAPI, APIException, QualityLevel, QRLoginManager,
         url_v1, name_v1, lyric_v1, search_music,
         playlist_detail, album_detail,
         load_cookies,
     )
     from music_downloader import MusicDownloader, DownloadException, AudioFormat
+    from qr_login import QRLoginClient
 except ImportError as e:
     print(f"导入模块失败: {e}")
     print("请确保所有依赖模块存在且可用")
     sys.exit(1)
+
+
+def _build_qr_data_uri(content: str) -> str:
+    """把文本内容渲染为二维码 SVG Data URI（不依赖 Pillow）"""
+    qr = qrcode.QRCode(
+        image_factory=qrcode.image.svg.SvgPathImage,
+        box_size=10,
+        border=2,
+    )
+    qr.add_data(content)
+    qr.make(fit=True)
+    svg = qr.make_image().to_string()
+    return "data:image/svg+xml;base64," + base64.b64encode(svg).decode("ascii")
 
 
 @dataclass
@@ -576,6 +593,71 @@ def download_music_api():
         return APIResponse.error(f"下载异常: {str(e)}", 500)
 
 
+@app.route('/qr/generate', methods=['POST'])
+def qr_generate():
+    """生成网易云音乐登录二维码"""
+    try:
+        unikey = QRLoginManager().generate_qr_key()
+        if not unikey:
+            return APIResponse.error("生成二维码失败", 500)
+
+        login_url = f"https://music.163.com/login?codekey={unikey}"
+        qr_data_uri = _build_qr_data_uri(login_url)
+        return APIResponse.success({
+            'key': unikey,
+            'qr_data_uri': qr_data_uri,
+            'expires_in': 180
+        }, "二维码生成成功")
+    except APIException as e:
+        api_service.logger.error(f"生成二维码失败: {e}")
+        return APIResponse.error(f"生成二维码失败: {str(e)}", 500)
+    except Exception as e:
+        api_service.logger.error(f"生成二维码异常: {e}\n{traceback.format_exc()}")
+        return APIResponse.error(f"生成二维码失败: {str(e)}", 500)
+
+
+@app.route('/qr/status', methods=['GET'])
+def qr_status():
+    """查询扫码登录状态，登录成功时保存 Cookie"""
+    try:
+        data = api_service._safe_get_request_data()
+        unikey = (data.get('key') or '').strip()
+        if not unikey:
+            return APIResponse.error("参数 'key' 不能为空", 400)
+
+        code, cookies = QRLoginManager().check_qr_login(unikey)
+
+        if code == 803:
+            music_u = cookies.get('MUSIC_U')
+            if not music_u:
+                api_service.logger.error("登录成功但未获取到 MUSIC_U")
+                return APIResponse.error("登录成功但未获取到 MUSIC_U，请重试", 500)
+            parts = [f"MUSIC_U={music_u}"]
+            if cookies.get('__csrf'):
+                parts.append(f"__csrf={cookies['__csrf']}")
+            parts.extend(["os=pc", "appver=8.9.70"])
+            cookie_str = ";".join(parts) + ";"
+            if not QRLoginClient().save_cookie(cookie_str):
+                api_service.logger.error("Cookie 保存失败")
+                return APIResponse.error("Cookie 保存失败", 500)
+            api_service.logger.info("扫码登录成功，Cookie 已更新")
+            return APIResponse.success({'state': 'success', 'code': 803}, "登录成功，Cookie 已保存")
+        elif code == 800:
+            return APIResponse.success({'state': 'expired', 'code': 800}, "二维码已过期，请重新获取")
+        elif code == 801:
+            return APIResponse.success({'state': 'waiting', 'code': 801}, "等待扫码")
+        elif code == 802:
+            return APIResponse.success({'state': 'scanned', 'code': 802}, "已扫码，请在手机上确认登录")
+        else:
+            return APIResponse.error(f"二维码登录失败，错误码: {code}", 400)
+    except APIException as e:
+        api_service.logger.error(f"查询扫码状态失败: {e}")
+        return APIResponse.error(f"查询扫码状态失败: {str(e)}", 500)
+    except Exception as e:
+        api_service.logger.error(f"查询扫码状态异常: {e}\n{traceback.format_exc()}")
+        return APIResponse.error(f"查询扫码状态失败: {str(e)}", 500)
+
+
 @app.route('/api/info', methods=['GET'])
 def api_info():
     """API信息接口"""
@@ -591,6 +673,8 @@ def api_info():
                 '/playlist': 'GET/POST - 获取歌单详情',
                 '/album': 'GET/POST - 获取专辑详情',
                 '/download': 'GET/POST - 下载音乐',
+                '/qr/generate': 'POST - 生成登录二维码',
+                '/qr/status': 'GET - 查询扫码登录状态',
                 '/api/info': 'GET - API信息'
             },
             'supported_qualities': [
