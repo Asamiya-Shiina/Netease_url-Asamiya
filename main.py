@@ -22,14 +22,14 @@ import qrcode.image.svg
 from flask import Flask, request, send_file, render_template, Response
 
 try:
-    from music_api import (
+    from src.api.music_api import (
         NeteaseAPI, APIException, QualityLevel, QRLoginManager,
         url_v1, name_v1, lyric_v1, search_music,
         playlist_detail, album_detail,
         load_cookies,
     )
-    from music_downloader import MusicDownloader, DownloadException, AudioFormat
-    from qr_login import QRLoginClient
+    from src.downloader.music_downloader import MusicDownloader, DownloadException, AudioFormat
+    from src.auth.qr_login import QRLoginClient
 except ImportError as e:
     print(f"导入模块失败: {e}")
     print("请确保所有依赖模块存在且可用")

@@ -18,10 +18,10 @@ from pathlib import Path
 from typing import Optional, Tuple
 
 try:
-    from music_api import QRLoginManager, APIException, load_cookies
+    from src.api.music_api import QRLoginManager, APIException, load_cookies
 except ImportError as e:
     print(f"导入模块失败: {e}")
-    print("请确保 music_api.py 文件存在且可用")
+    print("请确保 src/api/music_api.py 文件存在且可用")
     sys.exit(1)
 
 
@@ -311,7 +311,7 @@ def main():
 
         elif command in ('help', '-h', '--help'):
             print("网易云音乐二维码登录工具")
-            print("\n用法: python qr_login.py [命令]")
+            print("\n用法: python -m src.auth.qr_login [命令]")
             print("\n命令:")
             print("  login   - 执行二维码登录")
             print("  status  - 显示登录状态")
@@ -322,7 +322,7 @@ def main():
 
         else:
             print(f"未知命令: {command}")
-            print("使用 'python qr_login.py help' 查看帮助")
+            print("使用 'python -m src.auth.qr_login help' 查看帮助")
             sys.exit(1)
 
     # 交互模式

@@ -31,7 +31,7 @@ import aiofiles
 import aiohttp
 import requests
 
-from music_api import APIException, NeteaseAPI, load_cookies
+from src.api.music_api import APIException, NeteaseAPI, load_cookies
 
 
 # ============ 类型定义 ============
@@ -683,13 +683,13 @@ if __name__ == "__main__":
         print("支持的功能: 同步/异步/批量下载、内存下载、进度查询、ffmpeg 元数据写入")
         print()
         print("用法:")
-        print("  python music_downloader.py <music_id> [quality]            # 仅打印信息")
-        print("  python music_downloader.py <music_id> [quality] --download # 打印并下载")
+        print("  python -m src.downloader.music_downloader <music_id> [quality]            # 仅打印信息")
+        print("  python -m src.downloader.music_downloader <music_id> [quality] --download # 打印并下载")
         print()
         print("示例:")
-        print("  python music_downloader.py 123456")
-        print("  python music_downloader.py 123456 lossless")
-        print("  python music_downloader.py 123456 hires --download")
+        print("  python -m src.downloader.music_downloader 123456")
+        print("  python -m src.downloader.music_downloader 123456 lossless")
+        print("  python -m src.downloader.music_downloader 123456 hires --download")
         sys.exit(0)
 
     # 解析参数
