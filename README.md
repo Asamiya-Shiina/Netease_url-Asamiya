@@ -71,7 +71,7 @@ docker compose up -d --build
   - 日志：`./data/music_api.log`
 - 镜像构建不会包含 `data/`、`cookie.txt`、`cookie.*.txt`、`downloads/`、`.env` 或日志文件；首次启动后可在网页扫码登录生成 `./data/cookie.txt`，也可手动放入自己的 Cookie 文件。
 - 容器默认以 UID/GID 1000 运行；如宿主机 `./data` 所有者不是 1000，请调整目录权限或修改 `Dockerfile` 中的用户 UID/GID。
-- 构建默认使用阿里云 Debian 源与 PyPI 源；如需切换到其他源或官方源，可在构建时覆盖（`APT_MIRROR` 填写完整源地址）：
+- 构建默认使用吉林大学开源镜像站的 Debian 源与 PyPI 源（`mirrors.jlu.edu.cn`）；如需切换到其他源或官方源，可在构建时覆盖（`APT_MIRROR` 填写完整源地址）：
 
 ```bash
 APT_MIRROR=https://mirrors.tuna.tsinghua.edu.cn PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple docker compose build
