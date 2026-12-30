@@ -194,7 +194,7 @@
             margin-top: 0;
         }
         .list-group-item .btn-success {
-            border: none;
+            border: 1px solid transparent;
             color: #fff;
             background: linear-gradient(135deg, #4b8bd4, #1f4f8f);
             box-shadow: 0 4px 12px rgba(31, 79, 143, 0.22);
@@ -249,7 +249,21 @@
             overflow: hidden;
             text-overflow: ellipsis;
         }
-        /* 歌单列表按钮不换行 */
+        /* 列表项：右侧按钮保持一行，左侧内容可收缩换行 */
+        .list-group-item .list-main {
+            flex: 1 1 auto;
+            min-width: 0;
+            overflow-wrap: anywhere;
+        }
+        .list-group-item .list-actions {
+            display: flex;
+            flex-shrink: 0;
+            align-items: center;
+        }
+        .list-group-item .list-actions .btn {
+            flex-shrink: 0;
+        }
+        /* 列表按钮不换行 */
         .list-group-item .select-song {
             flex-shrink: 0;
             margin-left: 10px;

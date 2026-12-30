@@ -159,11 +159,11 @@
                             $('#search-list').empty();
                             data.data.forEach(function(song) {
                                 const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
-                                    <div>
+                                    <div class="list-main">
                                         <img src="${song.picUrl}" alt="cover" class="search-cover">
                                         <strong class='song-title'>${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                     </div>
-                                    <div>
+                                    <div class="list-actions">
                                         <button class="btn btn-sm btn-outline-primary select-song me-2" data-id="${song.id}" data-name="${song.name}">解析</button>
                                         <button class="btn btn-sm btn-success download-song" data-id="${song.id}" data-name="${song.name}">下载</button>
                                     </div>
@@ -260,11 +260,11 @@
                         $('#playlist-tracks').empty();
                         pl.tracks.forEach(function(song, idx) {
                             const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
-                                <div>
+                                <div class="list-main">
                                     <img src="${song.picUrl}" alt="cover" class="track-cover">
                                     <strong class="playlist-title">${idx+1}. ${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                 </div>
-                                <div>
+                                <div class="list-actions">
                                     <button class="btn btn-sm btn-outline-primary select-song me-2" data-id="${song.id}" data-name="${song.name}">解析</button>
                                     <button class="btn btn-sm btn-success download-song" data-id="${song.id}" data-name="${song.name}">下载</button>
                                 </div>
@@ -300,11 +300,11 @@
                         $('#album-tracks').empty();
                         al.songs.forEach(function(song, idx) {
                             const item = `<li class="list-group-item d-flex justify-content-between align-items-center">
-                                <div>
+                                <div class="list-main">
                                     <img src="${song.picUrl}" alt="cover" class="track-cover">
                                     <strong class="playlist-title">${idx+1}. ${song.name}</strong> - <span>${song.artists}</span> <span class="text-muted">[${song.album}]</span>
                                 </div>
-                                <div>
+                                <div class="list-actions">
                                     <button class="btn btn-sm btn-outline-primary select-song me-2" data-id="${song.id}" data-name="${song.name}">解析</button>
                                     <button class="btn btn-sm btn-success download-song" data-id="${song.id}" data-name="${song.name}">下载</button>
                                 </div>
