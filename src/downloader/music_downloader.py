@@ -21,7 +21,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from io import BytesIO
 from pathlib import Path
@@ -85,6 +85,7 @@ class DownloadResult:
     error_message: str = ""
     music_info: Optional[MusicInfo] = None
     from_cache: bool = False
+    sidecars: Dict[str, Any] = field(default_factory=dict)
 
 
 class DownloadException(Exception):
@@ -119,6 +120,17 @@ METADATA_FORMATS = {".mp3", ".flac", ".m4a", ".mp4", ".ogg", ".opus"}
 
 # 单个命令行参数在 Linux 上上限约 128KiB，歌词超限时跳过歌词以免拖累其他元数据
 MAX_LYRICS_BYTES = 64 * 1024
+
+# 外挂封面：按响应 Content-Type 选择扩展名，限制最大体积
+COVER_EXT_BY_CONTENT_TYPE = {
+    "image/jpeg": ".jpg",
+    "image/jpg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "image/gif": ".gif",
+}
+SIDECAR_COVER_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".gif")
+MAX_COVER_BYTES = 10 * 1024 * 1024
 
 # LRC 行：单个时间戳 + 文本，例如 [00:12.34]歌词
 LRC_LINE_RE = re.compile(r'^(\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\])(.*)$')
@@ -335,12 +347,107 @@ class MusicDownloader:
         )
         return self.download_dir / f"{filename}{ext}"
 
+    # ----------- 外挂歌词 / 封面 -----------
+
+    def _find_existing_cover(self, audio_path: Path) -> Optional[Path]:
+        for suffix in SIDECAR_COVER_SUFFIXES:
+            candidate = audio_path.with_suffix(suffix)
+            if candidate.exists():
+                return candidate
+        return None
+
+    def generate_sidecars(self, music_info: MusicInfo, audio_path: Path) -> Dict[str, Any]:
+        """生成与音频同名的外挂歌词 (.lrc) 和封面图片
+
+        已存在的外挂文件直接复用；失败不会抛出异常，而是记录在结果中。
+        """
+        result: Dict[str, Any] = {}
+
+        # 歌词
+        lyrics_path = audio_path.with_suffix(".lrc")
+        if lyrics_path.exists():
+            result["lyrics"] = {
+                "filename": lyrics_path.name,
+                "path": str(lyrics_path),
+                "created": False,
+            }
+        else:
+            lyrics_text = _build_lyrics_text(music_info.lyric, music_info.tlyric)
+            if not lyrics_text:
+                result["lyrics"] = {"error": "无可用歌词"}
+            else:
+                tmp_name: Optional[str] = None
+                try:
+                    fd, tmp_name = tempfile.mkstemp(dir=str(self.download_dir), suffix=".lrc")
+                    with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(lyrics_text)
+                    os.replace(tmp_name, lyrics_path)
+                    result["lyrics"] = {
+                        "filename": lyrics_path.name,
+                        "path": str(lyrics_path),
+                        "created": True,
+                    }
+                except Exception as e:
+                    if tmp_name:
+                        try:
+                            os.unlink(tmp_name)
+                        except OSError:
+                            pass
+                    result["lyrics"] = {"error": f"写入歌词失败: {e}"}
+
+        # 封面
+        existing_cover = self._find_existing_cover(audio_path)
+        if existing_cover is not None:
+            result["cover"] = {
+                "filename": existing_cover.name,
+                "path": str(existing_cover),
+                "created": False,
+            }
+        elif not music_info.pic_url:
+            result["cover"] = {"error": "无可用封面"}
+        else:
+            tmp_name = None
+            try:
+                resp = requests.get(music_info.pic_url, timeout=10, stream=True)
+                resp.raise_for_status()
+                content_type = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+                ext = COVER_EXT_BY_CONTENT_TYPE.get(content_type, ".jpg")
+                data = bytearray()
+                for chunk in resp.iter_content(chunk_size=8192):
+                    if not chunk:
+                        continue
+                    data.extend(chunk)
+                    if len(data) > MAX_COVER_BYTES:
+                        raise ValueError("封面文件超过大小限制")
+                if not data:
+                    raise ValueError("封面内容为空")
+                cover_path = audio_path.with_suffix(ext)
+                fd, tmp_name = tempfile.mkstemp(dir=str(self.download_dir), suffix=ext)
+                with os.fdopen(fd, "wb") as f:
+                    f.write(data)
+                os.replace(tmp_name, cover_path)
+                result["cover"] = {
+                    "filename": cover_path.name,
+                    "path": str(cover_path),
+                    "created": True,
+                }
+            except Exception as e:
+                if tmp_name:
+                    try:
+                        os.unlink(tmp_name)
+                    except OSError:
+                        pass
+                result["cover"] = {"error": f"获取封面失败: {e}"}
+
+        return result
+
     # ----------- 下载（同步） -----------
 
     def download_music_file(
         self,
         music_id: int,
         quality: str = "standard",
+        include_sidecars: bool = False,
     ) -> DownloadResult:
         """同步下载音乐到本地"""
         try:
@@ -349,12 +456,14 @@ class MusicDownloader:
 
             # 已存在（同一音质）则直接返回缓存
             if file_path.exists():
+                sidecars = self.generate_sidecars(music_info, file_path) if include_sidecars else {}
                 return DownloadResult(
                     success=True,
                     file_path=str(file_path),
                     file_size=file_path.stat().st_size,
                     music_info=music_info,
                     from_cache=True,
+                    sidecars=sidecars,
                 )
 
             # 流式下载到临时文件，完成后原子替换，避免中断产生半成品被当作缓存
@@ -378,11 +487,13 @@ class MusicDownloader:
             # 写入元数据（失败不影响主流程）
             self._write_metadata_with_ffmpeg(file_path, music_info)
 
+            sidecars = self.generate_sidecars(music_info, file_path) if include_sidecars else {}
             return DownloadResult(
                 success=True,
                 file_path=str(file_path),
                 file_size=file_path.stat().st_size,
                 music_info=music_info,
+                sidecars=sidecars,
             )
 
         except DownloadException:

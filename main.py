@@ -10,7 +10,10 @@
 
 import base64
 import logging
+import os
+import secrets
 import sys
+import threading
 import time
 import traceback
 from dataclasses import dataclass
@@ -224,9 +227,66 @@ app = Flask(__name__)
 api_service = MusicAPIService(config)
 
 
+LOCAL_DOWNLOAD_TTL = int(os.environ.get('LOCAL_DOWNLOAD_TTL', '300'))
+LOCAL_DOWNLOAD_CLEANUP_INTERVAL = max(1, int(os.environ.get('LOCAL_DOWNLOAD_CLEANUP_INTERVAL', '30')))
+_local_download_files: Dict[str, Dict[str, Any]] = {}
+_local_download_lock = threading.Lock()
+
+
+def _purge_expired_local_downloads():
+    """清理超过 TTL 未被浏览器领取的本地下载临时文件"""
+    now = time.time()
+    expired = []
+    with _local_download_lock:
+        for token, entry in list(_local_download_files.items()):
+            if entry.get('expires', 0) <= now:
+                expired.append(_local_download_files.pop(token))
+    for entry in expired:
+        try:
+            entry['path'].unlink(missing_ok=True)
+        except OSError as e:
+            api_service.logger.warning(f"清理过期本地下载文件失败: {e}")
+
+
+def _register_local_download_file(path: Path) -> Optional[str]:
+    """登记本次新建的本地下载文件，返回一次性令牌；已有缓存不登记"""
+    try:
+        resolved = path.resolve()
+        downloads_root = api_service.downloads_path.resolve()
+        if downloads_root not in resolved.parents:
+            return None
+    except OSError:
+        return None
+    token = secrets.token_urlsafe(24)
+    with _local_download_lock:
+        _local_download_files[token] = {
+            'path': resolved,
+            'expires': time.time() + LOCAL_DOWNLOAD_TTL,
+        }
+    return token
+
+
+def _local_download_cleanup_loop():
+    while True:
+        time.sleep(LOCAL_DOWNLOAD_CLEANUP_INTERVAL)
+        _purge_expired_local_downloads()
+
+
+def _start_local_download_cleaner():
+    threading.Thread(
+        target=_local_download_cleanup_loop,
+        name='local-download-cleaner',
+        daemon=True,
+    ).start()
+
+
+_start_local_download_cleaner()
+
+
 @app.before_request
 def before_request():
     """请求前处理"""
+    _purge_expired_local_downloads()
     # 记录请求信息
     api_service.logger.info(
         f"{request.method} {request.path} - IP: {request.remote_addr} - "
@@ -512,6 +572,8 @@ def download_music_api():
         quality = data.get('quality', 'lossless')
         return_format = data.get('format', 'file')  # file 或 json
         keep_file = str(data.get('keep', 'true')).lower() not in ('false', '0', 'no', 'off')
+        sidecar = str(data.get('sidecar', '')).lower() in ('1', 'true', 'yes', 'on')
+        local_mode = str(data.get('local', '')).lower() in ('1', 'true', 'yes', 'on')
         
         # 参数验证
         validation_error = api_service._validate_request_params({'music_id': music_id})
@@ -532,7 +594,7 @@ def download_music_api():
         # 只调用 downloader 一次：获取信息、下载、缓存命中都在内部完成
         try:
             download_result = api_service.downloader.download_music_file(
-                music_id, quality
+                music_id, quality, include_sidecars=sidecar
             )
         except DownloadException as e:
             api_service.logger.error(f"下载异常: {e}")
@@ -567,8 +629,32 @@ def download_music_api():
                 'file_size_formatted': api_service._format_file_size(file_size),
                 'file_path': str(file_path.absolute()),
                 'filename': filename,
-                'duration': music_info.duration * 1000
+                'duration': music_info.duration * 1000,
+                'from_cache': download_result.from_cache
             }
+            if local_mode and not download_result.from_cache:
+                token = _register_local_download_file(file_path)
+                if token:
+                    response_data['download_token'] = token
+            if sidecar:
+                sidecar_payload = {}
+                for key in ('lyrics', 'cover'):
+                    item = (download_result.sidecars or {}).get(key)
+                    if not item:
+                        continue
+                    if item.get('error'):
+                        sidecar_payload[key] = {'error': item['error']}
+                    else:
+                        entry = {
+                            'filename': item.get('filename', ''),
+                            'created': bool(item.get('created', False))
+                        }
+                        if local_mode and entry['created'] and item.get('path'):
+                            token = _register_local_download_file(Path(item['path']))
+                            if token:
+                                entry['token'] = token
+                        sidecar_payload[key] = entry
+                response_data['sidecars'] = sidecar_payload
             return APIResponse.success(response_data, "下载完成")
         else:
             # 返回文件下载
@@ -584,19 +670,32 @@ def download_music_api():
                 )
                 response.headers['X-Download-Message'] = 'Download completed successfully'
                 response.headers['X-Download-Filename'] = quote(filename, safe='')
-                if not keep_file and not download_result.from_cache:
+                if not keep_file:
+                    cleanup_targets = []
+                    if not download_result.from_cache:
+                        cleanup_targets.append(file_path)
+                    if sidecar:
+                        for key in ('lyrics', 'cover'):
+                            item = (download_result.sidecars or {}).get(key) or {}
+                            if item.get('created') and item.get('path'):
+                                cleanup_targets.append(Path(item['path']))
                     try:
-                        resolved = file_path.resolve()
                         downloads_root = api_service.downloads_path.resolve()
-                        if downloads_root in resolved.parents:
-                            def _cleanup_sent_file(p=resolved):
-                                try:
-                                    p.unlink(missing_ok=True)
-                                except OSError as cleanup_err:
-                                    api_service.logger.warning(f"清理本地下载临时文件失败: {cleanup_err}")
+                        resolved_targets = []
+                        for target in cleanup_targets:
+                            resolved = target.resolve()
+                            if downloads_root in resolved.parents:
+                                resolved_targets.append(resolved)
+                        if resolved_targets:
+                            def _cleanup_sent_files(paths=tuple(resolved_targets)):
+                                for p in paths:
+                                    try:
+                                        p.unlink(missing_ok=True)
+                                    except OSError as cleanup_err:
+                                        api_service.logger.warning(f"清理本地下载临时文件失败: {cleanup_err}")
                             # direct_passthrough 不会走 ClosingIterator，关闭回调不会触发
                             response.direct_passthrough = False
-                            response.call_on_close(_cleanup_sent_file)
+                            response.call_on_close(_cleanup_sent_files)
                     except OSError as cleanup_err:
                         api_service.logger.warning(f"注册临时文件清理失败: {cleanup_err}")
                 return response
@@ -607,6 +706,71 @@ def download_music_api():
     except Exception as e:
         api_service.logger.error(f"下载音乐异常: {e}\n{traceback.format_exc()}")
         return APIResponse.error(f"下载异常: {str(e)}", 500)
+
+
+@app.route('/download/file', methods=['GET', 'POST'])
+def download_saved_file():
+    """下载 downloads 目录中已生成的文件（音频/外挂歌词/封面），可选发送后清理"""
+    try:
+        data = api_service._safe_get_request_data()
+        downloads_root = api_service.downloads_path.resolve()
+        token = str(data.get('token') or '').strip()
+        if token:
+            with _local_download_lock:
+                entry = _local_download_files.pop(token, None)
+            if not entry or entry.get('expires', 0) <= time.time():
+                if entry:
+                    try:
+                        entry['path'].unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                return APIResponse.error("下载令牌无效或已过期", 404)
+            target = entry['path']
+            if target.parent != downloads_root or not target.is_file():
+                return APIResponse.error("文件不存在", 404)
+            cleanup = True
+        else:
+            name = str(data.get('name') or '').strip()
+            if not name or name != Path(name).name or '/' in name or '\\' in name or name in ('.', '..'):
+                return APIResponse.error("参数 'name' 无效", 400)
+            target = (downloads_root / name).resolve()
+            if target.parent != downloads_root:
+                return APIResponse.error("参数 'name' 无效", 400)
+            if not target.is_file():
+                return APIResponse.error("文件不存在", 404)
+            cleanup = False
+
+        mimetype_map = {
+            '.lrc': 'text/plain',
+            '.jpg': 'image/jpeg',
+            '.jpeg': 'image/jpeg',
+            '.png': 'image/png',
+            '.webp': 'image/webp',
+            '.gif': 'image/gif',
+            '.mp3': 'audio/mpeg',
+            '.flac': 'audio/flac',
+            '.m4a': 'audio/mp4',
+            '.mp4': 'audio/mp4',
+            '.ogg': 'audio/ogg',
+            '.opus': 'audio/ogg',
+        }
+        send_kwargs = {'as_attachment': True, 'download_name': target.name}
+        mimetype = mimetype_map.get(target.suffix.lower())
+        if mimetype:
+            send_kwargs['mimetype'] = mimetype
+        response = send_file(str(target), **send_kwargs)
+        if cleanup:
+            def _cleanup_download_file(p=target):
+                try:
+                    p.unlink(missing_ok=True)
+                except OSError as cleanup_err:
+                    api_service.logger.warning(f"清理本地下载文件失败: {cleanup_err}")
+            response.direct_passthrough = False
+            response.call_on_close(_cleanup_download_file)
+        return response
+    except Exception as e:
+        api_service.logger.error(f"下载文件异常: {e}\n{traceback.format_exc()}")
+        return APIResponse.error(f"下载文件异常: {str(e)}", 500)
 
 
 @app.route('/qr/generate', methods=['POST'])

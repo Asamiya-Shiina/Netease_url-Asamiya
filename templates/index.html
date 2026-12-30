@@ -292,6 +292,11 @@
                             <label class="form-check-label" for="download-target-local">本地（浏览器下载）</label>
                             <div class="form-text">由浏览器下载，服务器不保留本次新生成的文件（已有缓存文件不删除）。</div>
                         </div>
+                        <div class="form-check mt-3">
+                            <input class="form-check-input" type="checkbox" id="download-sidecar">
+                            <label class="form-check-label" for="download-sidecar">同时下载外挂歌词和封面文件</label>
+                            <div class="form-text">额外生成与音频同名的 .lrc 歌词和封面图；本地模式会分别下载音频、歌词和封面三个文件。</div>
+                        </div>
                     </div>
                     <hr>
                     <div>
@@ -670,15 +675,38 @@
                 syncDownloadTargetUI();
             }
 
+            const DOWNLOAD_SIDECAR_KEY = 'netease_download_sidecar';
+            let downloadSidecar = false;
+            try {
+                downloadSidecar = localStorage.getItem(DOWNLOAD_SIDECAR_KEY) === '1';
+            } catch (e) {}
+
+            function syncDownloadSidecarUI() {
+                $('#download-sidecar').prop('checked', downloadSidecar);
+            }
+
+            function setDownloadSidecar(enabled) {
+                downloadSidecar = !!enabled;
+                try {
+                    localStorage.setItem(DOWNLOAD_SIDECAR_KEY, downloadSidecar ? '1' : '0');
+                } catch (e) {}
+                syncDownloadSidecarUI();
+            }
+
             function resetDownloadUI() {
                 $('#download-progress').addClass('d-none');
                 $('#download-btn').prop('disabled', false).text('下载音乐');
             }
 
             syncDownloadTargetUI();
+            syncDownloadSidecarUI();
 
             $(document).on('change', 'input[name="download_target"]', function() {
                 setDownloadTarget($(this).val());
+            });
+
+            $(document).on('change', '#download-sidecar', function() {
+                setDownloadSidecar($(this).is(':checked'));
             });
 
             // 本地下载：用隐藏 iframe 提交表单，由浏览器直接下载文件，避免 blob 占用内存
@@ -757,6 +785,69 @@
                 $('#download-local-hint').removeClass('d-none');
             }
 
+            function triggerBrowserFileDownload(filename, token) {
+                const frame = document.createElement('iframe');
+                frame.className = 'file-download-frame';
+                frame.style.display = 'none';
+                if (token) {
+                    frame.src = '/download/file?token=' + encodeURIComponent(token);
+                } else {
+                    frame.src = '/download/file?name=' + encodeURIComponent(filename);
+                }
+                document.body.appendChild(frame);
+            }
+
+            // 本地模式 + 外挂文件：先请求服务端生成音频与同名歌词/封面，再分别触发浏览器下载
+            function startLocalSidecarDownload(musicId, quality) {
+                $('#download-local-hint').addClass('d-none');
+                $.ajax({
+                    url: '/Download',
+                    method: 'POST',
+                    data: { id: musicId, quality: quality, format: 'json', sidecar: '1', local: '1' },
+                    dataType: 'json',
+                    success: function(data) {
+                        if (!(data && data.status === 200 && data.data && data.data.filename)) {
+                            alert('下载失败：' + ((data && data.message) || '未知错误'));
+                            return;
+                        }
+                        const info = data.data;
+                        const sidecars = info.sidecars || {};
+                        const jobs = [{ filename: info.filename, token: info.download_token || null }];
+                        const warnings = [];
+                        ['lyrics', 'cover'].forEach(function(key) {
+                            const item = sidecars[key];
+                            if (item && item.filename) {
+                                jobs.push({ filename: item.filename, token: item.token || null });
+                            } else if (item && item.error) {
+                                warnings.push((key === 'lyrics' ? '歌词' : '封面') + '：' + item.error);
+                            }
+                        });
+                        $('.file-download-frame').remove();
+                        jobs.forEach(function(job) {
+                            triggerBrowserFileDownload(job.filename, job.token);
+                        });
+                        $('#download-local-hint')
+                            .text('已提交 ' + jobs.length + ' 个文件下载请求，浏览器将依次下载（可能提示允许多个文件下载）')
+                            .removeClass('d-none');
+                        if (warnings.length) {
+                            alert('部分外挂文件未生成：\n' + warnings.join('\n'));
+                        }
+                        console.log('本地下载任务: ' + jobs.map(function(job) { return job.filename; }).join(', '));
+                    },
+                    error: function(xhr) {
+                        let msg = '下载出错，请重试';
+                        try {
+                            const res = JSON.parse(xhr.responseText);
+                            if (res && res.message) msg = '下载失败：' + res.message;
+                        } catch (e) {}
+                        alert(msg);
+                    },
+                    complete: function() {
+                        resetDownloadUI();
+                    }
+                });
+            }
+
             // 音乐下载功能
             $('#download-btn').on('click', function() {
                 const musicId = $('#download_id').val().trim();
@@ -781,7 +872,11 @@
                 $('#download-btn').prop('disabled', true).text('下载中...');
 
                 if (downloadTarget === 'local') {
-                    startLocalDownload(processedId, quality);
+                    if (downloadSidecar) {
+                        startLocalSidecarDownload(processedId, quality);
+                    } else {
+                        startLocalDownload(processedId, quality);
+                    }
                     return;
                 }
                 
@@ -789,12 +884,26 @@
                 $.ajax({
                     url: '/Download',
                     method: 'POST',
-                    data: { id: processedId, quality: quality, format: 'json' },
+                    data: { id: processedId, quality: quality, format: 'json', sidecar: downloadSidecar ? '1' : '0' },
                     dataType: 'json',
                     success: function(data) {
                         if (data && data.status === 200 && data.data) {
                             const filename = data.data.filename || '';
-                            alert('✅ 音乐已保存到服务器 downloads 目录：\n' + filename);
+                            let msg = '✅ 音乐已保存到服务器 downloads 目录：\n' + filename;
+                            const sidecars = data.data.sidecars || {};
+                            const warnings = [];
+                            if (sidecars.lyrics) {
+                                if (sidecars.lyrics.filename) msg += '\n歌词：' + sidecars.lyrics.filename;
+                                else if (sidecars.lyrics.error) warnings.push('歌词：' + sidecars.lyrics.error);
+                            }
+                            if (sidecars.cover) {
+                                if (sidecars.cover.filename) msg += '\n封面：' + sidecars.cover.filename;
+                                else if (sidecars.cover.error) warnings.push('封面：' + sidecars.cover.error);
+                            }
+                            if (warnings.length) {
+                                msg += '\n\n部分外挂文件未生成：\n' + warnings.join('\n');
+                            }
+                            alert(msg);
                             console.log(`保存完成: ${filename}`);
                         } else {
                             alert('下载失败：' + ((data && data.message) || '未知错误'));
@@ -937,6 +1046,7 @@
 
             $('#settings-btn').on('click', function() {
                 syncDownloadTargetUI();
+                syncDownloadSidecarUI();
                 getSettingsModal().show();
             });
 
