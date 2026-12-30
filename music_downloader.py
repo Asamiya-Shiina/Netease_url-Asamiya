@@ -257,14 +257,21 @@ class MusicDownloader:
     # ----------- 文件路径 -----------
 
     def _build_file_path(self, music_info: MusicInfo) -> Path:
-        """根据 MusicInfo 生成下载文件路径"""
-        filename = f"{music_info.artists} - {music_info.name}"
-        safe = self._sanitize_filename(filename)
+        """根据 MusicInfo 生成下载文件路径
+
+        文件名包含音质，避免不同音质共用同一路径导致缓存串用。
+        """
+        quality_tag = f" [{music_info.quality}]"
+        max_base_len = 200 - len(quality_tag)
+        base = self._sanitize_filename(f"{music_info.artists} - {music_info.name}")
+        if len(base) > max_base_len:
+            base = base[:max_base_len].rstrip(" .") or "unknown"
+        filename = self._sanitize_filename(f"{base}{quality_tag}")
         ext = self._determine_file_extension(
             music_info.download_url,
             api_type=music_info.file_type,
         )
-        return self.download_dir / f"{safe}{ext}"
+        return self.download_dir / f"{filename}{ext}"
 
     # ----------- 下载（同步） -----------
 
@@ -278,7 +285,7 @@ class MusicDownloader:
             music_info = self.get_music_info(music_id, quality)
             file_path = self._build_file_path(music_info)
 
-            # 已存在则直接返回
+            # 已存在（同一音质）则直接返回缓存
             if file_path.exists():
                 return DownloadResult(
                     success=True,
@@ -287,13 +294,23 @@ class MusicDownloader:
                     music_info=music_info,
                 )
 
-            # 流式下载
+            # 流式下载到临时文件，完成后原子替换，避免中断产生半成品被当作缓存
             response = requests.get(music_info.download_url, stream=True, timeout=30)
             response.raise_for_status()
-            with open(file_path, "wb") as f:
-                for chunk in response.iter_content(chunk_size=8192):
-                    if chunk:
-                        f.write(chunk)
+            fd, tmp_name = tempfile.mkstemp(dir=str(self.download_dir), suffix=file_path.suffix)
+            os.close(fd)
+            try:
+                with open(tmp_name, "wb") as f:
+                    for chunk in response.iter_content(chunk_size=8192):
+                        if chunk:
+                            f.write(chunk)
+                os.replace(tmp_name, file_path)
+            except Exception:
+                try:
+                    os.unlink(tmp_name)
+                except OSError:
+                    pass
+                raise
 
             # 写入元数据（失败不影响主流程）
             self._write_metadata_with_ffmpeg(file_path, music_info)
@@ -335,9 +352,19 @@ class MusicDownloader:
             async with aiohttp.ClientSession() as session:
                 async with session.get(music_info.download_url) as resp:
                     resp.raise_for_status()
-                    async with aiofiles.open(file_path, "wb") as f:
-                        async for chunk in resp.content.iter_chunked(8192):
-                            await f.write(chunk)
+                    fd, tmp_name = tempfile.mkstemp(dir=str(self.download_dir), suffix=file_path.suffix)
+                    os.close(fd)
+                    try:
+                        async with aiofiles.open(tmp_name, "wb") as f:
+                            async for chunk in resp.content.iter_chunked(8192):
+                                await f.write(chunk)
+                        os.replace(tmp_name, file_path)
+                    except Exception:
+                        try:
+                            os.unlink(tmp_name)
+                        except OSError:
+                            pass
+                        raise
 
             self._write_metadata_with_ffmpeg(file_path, music_info)
 

@@ -510,89 +510,59 @@ def download_music_api():
             return APIResponse.error("返回格式只支持 'file' 或 'json'")
         
         music_id = api_service._extract_music_id(music_id)
-        cookies = api_service._get_cookies()
-        
-        # 获取音乐基本信息
-        song_info = name_v1(music_id)
-        if not song_info or 'songs' not in song_info or not song_info['songs']:
-            return APIResponse.error("未找到音乐信息", 404)
-        
-        # 获取音乐下载链接
-        url_info = url_v1(music_id, quality, cookies)
-        if not url_info or 'data' not in url_info or not url_info['data'] or not url_info['data'][0].get('url'):
-            return APIResponse.error("无法获取音乐下载链接，可能是版权限制或音质不支持", 404)
-        
-        # 构建音乐信息
-        song_data = song_info['songs'][0]
-        url_data = url_info['data'][0]
-        
-        music_info = {
-            'id': music_id,
-            'name': song_data['name'],
-            'artist_string': ', '.join(artist['name'] for artist in song_data['ar']),
-            'album': song_data['al']['name'],
-            'pic_url': song_data['al']['picUrl'],
-            'file_type': url_data['type'],
-            'file_size': url_data['size'],
-            'duration': song_data.get('dt', 0),
-            'download_url': url_data['url']
-        }
-        
-        # 生成安全文件名
-        safe_name = f"{music_info['name']} [{quality}]"
-        safe_name = ''.join(c for c in safe_name if c not in r'<>:"/\|?*')
-        filename = f"{safe_name}.{music_info['file_type']}"
-        
-        file_path = api_service.downloads_path / filename
-        
-        # 检查文件是否已存在
-        if file_path.exists():
-            api_service.logger.info(f"文件已存在: {filename}")
-        else:
-            # 使用优化后的下载器下载
-            try:
-                download_result = api_service.downloader.download_music_file(
-                    music_id, quality
-                )
-                
-                if not download_result.success:
-                    return APIResponse.error(f"下载失败: {download_result.error_message}", 500)
-                
-                file_path = Path(download_result.file_path)
-                api_service.logger.info(f"下载完成: {filename}")
-                
-            except DownloadException as e:
-                api_service.logger.error(f"下载异常: {e}")
-                return APIResponse.error(f"下载失败: {str(e)}", 500)
-        
+
+        # 只调用 downloader 一次：获取信息、下载、缓存命中都在内部完成
+        try:
+            download_result = api_service.downloader.download_music_file(
+                music_id, quality
+            )
+        except DownloadException as e:
+            api_service.logger.error(f"下载异常: {e}")
+            msg = str(e)
+            if any(key in msg for key in ("播放链接", "下载链接", "详细信息")):
+                return APIResponse.error("无法获取音乐下载链接，可能是版权限制或音质不支持", 404)
+            return APIResponse.error(f"下载失败: {msg}", 500)
+
+        if not download_result.success:
+            return APIResponse.error(f"下载失败: {download_result.error_message}", 500)
+
+        music_info = download_result.music_info
+        if music_info is None:
+            return APIResponse.error("下载失败: 未获取到音乐信息", 500)
+
+        file_path = Path(download_result.file_path)
+        filename = file_path.name
+        file_type = (music_info.file_type or file_path.suffix.lstrip('.')).lower()
+        file_size = download_result.file_size or music_info.file_size
+
         # 根据返回格式返回结果
         if return_format == 'json':
             response_data = {
                 'music_id': music_id,
-                'name': music_info['name'],
-                'artist': music_info['artist_string'],
-                'album': music_info['album'],
+                'name': music_info.name,
+                'artist': music_info.artists,
+                'album': music_info.album,
                 'quality': quality,
                 'quality_name': api_service._get_quality_display_name(quality),
-                'file_type': music_info['file_type'],
-                'file_size': music_info['file_size'],
-                'file_size_formatted': api_service._format_file_size(music_info['file_size']),
+                'file_type': file_type,
+                'file_size': file_size,
+                'file_size_formatted': api_service._format_file_size(file_size),
                 'file_path': str(file_path.absolute()),
                 'filename': filename,
-                'duration': music_info['duration']
+                'duration': music_info.duration * 1000
             }
             return APIResponse.success(response_data, "下载完成")
         else:
             # 返回文件下载
             if not file_path.exists():
                 return APIResponse.error("文件不存在", 404)
-            
+
             try:
                 response = send_file(
-                    str(file_path),
+                    str(file_path.resolve()),
                     as_attachment=True,
                     download_name=filename,
-                    mimetype=f"audio/{music_info['file_type']}"
+                    mimetype=f"audio/{file_type}"
                 )
                 response.headers['X-Download-Message'] = 'Download completed successfully'
                 response.headers['X-Download-Filename'] = quote(filename, safe='')
@@ -600,7 +570,7 @@ def download_music_api():
             except Exception as e:
                 api_service.logger.error(f"发送文件失败: {e}")
                 return APIResponse.error(f"文件发送失败: {str(e)}", 500)
-            
+
     except Exception as e:
         api_service.logger.error(f"下载音乐异常: {e}\n{traceback.format_exc()}")
         return APIResponse.error(f"下载异常: {str(e)}", 500)
