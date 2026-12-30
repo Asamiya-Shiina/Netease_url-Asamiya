@@ -116,6 +116,67 @@ EXT_TO_FFMPEG_FORMAT = {
 # 支持元数据写入的扩展名
 METADATA_FORMATS = {".mp3", ".flac", ".m4a", ".mp4", ".ogg", ".opus"}
 
+# 单个命令行参数在 Linux 上上限约 128KiB，歌词超限时跳过歌词以免拖累其他元数据
+MAX_LYRICS_BYTES = 64 * 1024
+
+# LRC 行：单个时间戳 + 文本，例如 [00:12.34]歌词
+LRC_LINE_RE = re.compile(r'^(\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\])(.*)$')
+
+
+def _lrc_timestamp_ms(minute: str, second: str, frac: Optional[str]) -> int:
+    """把 LRC 时间戳转换为毫秒，用于原文与翻译对齐"""
+    frac = frac or "0"
+    if len(frac) == 1:
+        ms = int(frac) * 100
+    elif len(frac) == 2:
+        ms = int(frac) * 10
+    else:
+        ms = int(frac[:3])
+    return (int(minute) * 60 + int(second)) * 1000 + ms
+
+
+def _build_lyrics_text(lyric: str, tlyric: str = "") -> str:
+    """合并原文歌词与翻译歌词
+
+    翻译行按时间戳匹配原文行，并以相同时间戳另起一行输出（原文一行、译文一行）；
+    无法匹配的翻译不写入，避免破坏 LRC 结构。没有原文歌词时返回空字符串。
+    """
+    lyric = (lyric or "").strip()
+    if not lyric:
+        return ""
+    tlyric = (tlyric or "").strip()
+    if not tlyric:
+        return lyric
+
+    translations: Dict[int, str] = {}
+    for line in tlyric.splitlines():
+        match = LRC_LINE_RE.match(line.strip())
+        if not match:
+            continue
+        text = match.group(5).strip()
+        if not text or set(text) <= {"/"}:
+            continue
+        ts = _lrc_timestamp_ms(match.group(2), match.group(3), match.group(4))
+        translations.setdefault(ts, text)
+
+    if not translations:
+        return lyric
+
+    merged_lines: List[str] = []
+    for line in lyric.splitlines():
+        match = LRC_LINE_RE.match(line.strip())
+        if not match:
+            merged_lines.append(line)
+            continue
+        ts = _lrc_timestamp_ms(match.group(2), match.group(3), match.group(4))
+        translation = translations.get(ts)
+        if translation:
+            merged_lines.append(f"{match.group(1)}{match.group(5).rstrip()}")
+            merged_lines.append(f"{match.group(1)}{translation}")
+        else:
+            merged_lines.append(line)
+    return "\n".join(merged_lines)
+
 
 # ============ 核心实现 ============
 
@@ -485,7 +546,7 @@ class MusicDownloader:
     ) -> bool:
         """使用 ffmpeg 写入音频元数据
 
-        处理: title/artist/album/track + 封面（如果是 mp3/flac/m4a/mp4）
+        处理: title/artist/album/track/lyrics + 封面（如果是 mp3/flac/m4a/mp4）
 
         Returns:
             是否写入成功（失败不影响主流程）
@@ -547,6 +608,15 @@ class MusicDownloader:
             if music_info.track_number > 0:
                 meta["track"] = str(music_info.track_number)
                 meta["tracktotal"] = str(music_info.track_number)
+            lyrics_text = _build_lyrics_text(music_info.lyric, music_info.tlyric)
+            written_lyrics = ""
+            if lyrics_text:
+                lyrics_bytes = len(lyrics_text.encode("utf-8"))
+                if lyrics_bytes <= MAX_LYRICS_BYTES:
+                    meta["lyrics"] = lyrics_text
+                    written_lyrics = lyrics_text
+                else:
+                    print(f"跳过歌词写入: 歌词过长 ({lyrics_bytes} 字节)")
             for k, v in meta.items():
                 if v:
                     cmd += ["-metadata", f"{k}={v}"]
@@ -570,6 +640,9 @@ class MusicDownloader:
             )
 
             if result.returncode == 0 and tmp_output.exists():
+                # ffmpeg 6.x 会把 MP3 的 lyrics 写成 TXXX:USLT，这里补一个标准 USLT 帧
+                if written_lyrics and file_ext == ".mp3":
+                    self._write_mp3_uslt_tag(tmp_output, written_lyrics)
                 # 原子替换原文件
                 shutil.move(str(tmp_output), str(file_path))
                 return True
@@ -602,6 +675,35 @@ class MusicDownloader:
                     tmp_output.unlink()
                 except OSError:
                     pass
+
+    def _write_mp3_uslt_tag(self, file_path: Path, lyrics: str) -> bool:
+        """把歌词写入标准 ID3v2 USLT 帧
+
+        ffmpeg 6.x 对 MP3 的 -metadata lyrics 只会写成 TXXX（描述为 USLT）自定义帧，
+        很多播放器只识别标准 USLT 帧，因此这里用 mutagen 转换。
+        """
+        try:
+            from mutagen.id3 import ID3, USLT, TXXX, ID3NoHeaderError
+        except ImportError:
+            print("跳过标准歌词帧写入: 未安装 mutagen")
+            return False
+        try:
+            try:
+                tags = ID3(str(file_path))
+            except ID3NoHeaderError:
+                tags = ID3()
+            for key in list(tags.keys()):
+                frame = tags.get(key)
+                if isinstance(frame, TXXX) and frame.desc.upper() in ("USLT", "LYRICS"):
+                    tags.delall(key)
+                elif isinstance(frame, USLT):
+                    tags.delall(key)
+            tags.add(USLT(encoding=1, lang="eng", desc="", text=lyrics))
+            tags.save(str(file_path), v2_version=3)
+            return True
+        except Exception as e:
+            print(f"写入标准歌词帧失败: {e}")
+            return False
 
     def _build_format_args(self, file_ext: str, has_cover: bool) -> List[str]:
         """根据文件格式构造 mapping / 编码参数"""
@@ -654,11 +756,7 @@ class MusicDownloader:
             return ["-map", "0", "-c", "copy", "-movflags", "+faststart"]
 
         if file_ext in (".ogg", ".opus"):
-            if has_cover:
-                return [
-                    "-map", "0:a", "-map", "1:v",
-                    "-c:a", "copy", "-c:v", "copy",
-                ]
+            # Ogg/Opus 容器不支持把封面作为 attached_pic 写入，跳过封面以保证歌词等元数据能写入
             return ["-map", "0:a", "-c:a", "copy"]
 
         # 默认
