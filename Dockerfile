@@ -3,6 +3,8 @@ FROM ${BASE_IMAGE}
 
 ARG APT_MIRROR=https://mirrors.jlu.edu.cn
 ARG PIP_INDEX_URL=https://mirrors.jlu.edu.cn/pypi/simple/
+# 空格分隔的备用 PyPI 源：主源不可用或重定向目标无法访问时依次尝试
+ARG PIP_FALLBACK_INDEX_URLS=https://pypi.tuna.tsinghua.edu.cn/simple https://mirrors.aliyun.com/pypi/simple/ https://pypi.org/simple
 
 RUN set -eux; \
     for f in /etc/apt/sources.list.d/debian.sources /etc/apt/sources.list; do \
@@ -27,7 +29,16 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 WORKDIR /app
 
 COPY requirements.txt ./
-RUN pip install --no-cache-dir --index-url "${PIP_INDEX_URL}" -r requirements.txt
+RUN set -eux; \
+    installed=0; \
+    for idx in "${PIP_INDEX_URL}" ${PIP_FALLBACK_INDEX_URLS}; do \
+        echo ">>> pip install using index: ${idx}"; \
+        if pip install --no-cache-dir --timeout 30 --retries 2 --index-url "${idx}" -r requirements.txt; then \
+            installed=1; \
+            break; \
+        fi; \
+    done; \
+    [ "${installed}" = 1 ]
 
 COPY main.py ./
 COPY src ./src
